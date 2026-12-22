@@ -5,17 +5,19 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Freefall</string>
+	<string>易拓·灵控</string>
 	<key>CFBundleExecutable</key>
 	<string>Freefall</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>ai.freefall.app</string>
+	<string>ai.yituo.lingkong</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Freefall</string>
+	<string>易拓·灵控</string>
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -33,15 +35,15 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Freefall looks at your screen so it can see what you ask about and check its own work.</string>
+	<string>易拓·灵控 需要屏幕录制权限以查看屏幕内容并验证操作结果。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Freefall listens while you hold the talk key so you can ask for things with your voice.</string>
+	<string>易拓·灵控 需要麦克风权限，在按住说话键时接收语音指令。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>When your speech setting cannot transcribe a push to talk, Freefall uses Apple's speech recognition on this Mac. Nothing is sent for it.</string>
+	<string>当语音服务不可用时，易拓·灵控 将使用本机 Apple 语音识别，不上传音频。</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Freefall uses Apple Events to control apps on your Mac when you ask it to.</string>
+	<string>易拓·灵控 需要自动化权限，按你的要求控制本机应用。</string>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>Freefall uses Accessibility to press buttons and type in apps for you, and to stop the moment you touch the mouse or keyboard.</string>
+	<string>易拓·灵控 需要辅助功能权限来代你点击和输入，你一动鼠标或键盘就会立刻停止。</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>MIT License</string>
 </dict>

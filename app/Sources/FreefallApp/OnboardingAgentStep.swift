@@ -13,7 +13,7 @@ enum KeyCheckPhase: Equatable {
 /// checked before it is saved, or Ollama on this Mac), then the Demo model.
 extension OnboardingView {
     static let manualProviders: [(value: String, title: String)] = [
-        ("OpenAI", "OpenAI"), ("Anthropic", "Anthropic"), ("Gemini", "Gemini"),
+        ("Yituo", "易拓"), ("OpenAI", "OpenAI"), ("Anthropic", "Anthropic"), ("Gemini", "Gemini"),
         ("OpenRouter", "OpenRouter"), ("DeepSeek", "DeepSeek"), ("Local", "Ollama"),
     ]
 
@@ -91,6 +91,7 @@ extension OnboardingView {
     @ViewBuilder var agentStep: some View {
         VStack(alignment: .leading, spacing: 16) {
             firstLookSection
+            YituoAccountSection(state: state, compact: true)
             signedInSection
             manualSection
             if state.provider == "Demo" {

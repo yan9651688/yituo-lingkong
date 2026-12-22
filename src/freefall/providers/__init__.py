@@ -68,3 +68,9 @@ def get_provider(spec: str, config: Config | None = None) -> Provider:
         raise ConfigError(f"provider {vendor!r} is not available in this build ({exc.name})") from exc
     extra = {"vendor": vendor} if mod_name == "openai_compatible" else {}
     return instantiate(module, "Provider", model, config, **extra)
+
+
+# 易拓扩展挂载点（EOF 注册）
+from ..yituo_ext import register_vendors as _yituo_register_vendors
+
+_yituo_register_vendors(VENDORS)

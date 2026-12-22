@@ -119,6 +119,7 @@ public final class OpenAISpeech: SpeechEngine {
     let key: String
     let voice: String
     let speed: Double
+    let endpointURL: URL
     let sink: PCMSink
     let fetch: Fetch
     let fallback: SpeechEngine?
@@ -130,10 +131,12 @@ public final class OpenAISpeech: SpeechEngine {
     private var worker: Task<Void, Never>?
     private var generation = 0
 
-    public init(key: String, voice: String = "alloy", rate: Double = 0.5, sink: PCMSink = VoicePlayer(),
-                fallback: SpeechEngine? = nil, fetch: @escaping Fetch = OpenAISpeech.urlSessionFetch) {
+    public init(key: String, voice: String = "alloy", rate: Double = 0.5, endpoint: URL = OpenAISpeech.endpoint,
+                sink: PCMSink = VoicePlayer(), fallback: SpeechEngine? = nil,
+                fetch: @escaping Fetch = OpenAISpeech.urlSessionFetch) {
         self.key = key
         self.voice = voice
+        self.endpointURL = endpoint
         // 0.5 -> 1x; 0 -> 0.5x; 1 -> 2x (the API takes 0.25...4).
         self.speed = pow(2, (min(1, max(0, rate)) - 0.5) * 2)
         self.sink = sink
@@ -142,7 +145,7 @@ public final class OpenAISpeech: SpeechEngine {
     }
 
     public func request(for text: String) -> URLRequest {
-        var r = URLRequest(url: Self.endpoint)
+        var r = URLRequest(url: endpointURL)
         r.httpMethod = "POST"
         r.timeoutInterval = 20
         r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")

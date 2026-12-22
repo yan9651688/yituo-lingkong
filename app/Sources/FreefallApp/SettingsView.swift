@@ -209,6 +209,9 @@ struct SettingsView: View {
 
     var models: some View {
         Form {
+            Section(header: FormHeader("易拓账号")) {
+                YituoAccountSection(state: state, compact: false)
+            }
             brainSection
             Section(header: FormHeader("API keys")) {
                 Picker("Key", selection: $keyAccount) {

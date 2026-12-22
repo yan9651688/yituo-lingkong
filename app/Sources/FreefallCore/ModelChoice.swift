@@ -102,6 +102,7 @@ public enum ModelChoice {
     /// sent (AppState.connect waits for that consent).
     public static func firstWorking(keySaved: (String) -> Bool, chatgpt: ChatGPTPlan.SignIn,
                                     ollamaModels: [String], picks: ModelPicks = .shared) -> (provider: String, model: String) {
+        if keySaved(YituoConfig.keyAccount) { return (YituoConfig.providerName, "") }
         let keyed = keyedProviders
         let measured = picks.measuredSafeOrder(vendors: keyed.map(\.vendor))
         for vendor in measured {
@@ -122,7 +123,7 @@ public enum ModelChoice {
     /// checks (Codex sign-in, Ollama's list) answer: anything below the ChatGPT plan.
     public static func mayImprove(provider name: String, picks: ModelPicks = .shared) -> Bool {
         let vendor = BrainLaunch.provider(named: name).vendor
-        if name == ChatGPTPlan.providerName { return false }
+        if name == ChatGPTPlan.providerName || name == YituoConfig.providerName { return false }
         return !picks.measuredSafeOrder(vendors: keyedProviders.map(\.vendor)).contains(vendor)
     }
 

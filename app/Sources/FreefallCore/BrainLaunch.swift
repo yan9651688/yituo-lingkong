@@ -57,6 +57,8 @@ public enum BrainLaunch {
                  defaultModel: "default", keyHint: "Uses your own Codex CLI (codex login), no API key"),
         Provider(name: "Demo", vendor: "fake", keyAccount: nil,
                  defaultModel: "demo", keyHint: "A scripted model for a first look: no key, no network"),
+        Provider(name: YituoConfig.providerName, vendor: "yituo", keyAccount: YituoConfig.keyAccount,
+                 defaultModel: "", keyHint: "https://www.yituohub.si"),
     ]
 
     /// Every Keychain account the app can store (Settings > Models > API keys).
@@ -72,8 +74,12 @@ public enum BrainLaunch {
         let liveKey = ["gemini-live": "GEMINI_API_KEY", "gemini": "GEMINI_API_KEY", "gemini-duplex": "GEMINI_API_KEY",
                        "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY",
                        "openai": "OPENAI_API_KEY"][liveVendor]
+        let selected = provider(named: name)
+        if selected.vendor == "yituo" {
+            return [YituoConfig.keyAccount]
+        }
         var out: [String] = []
-        for a in [provider(named: name).keyAccount, liveKey, "OPENAI_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
+        for a in [selected.keyAccount, liveKey, "OPENAI_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
             out.append(a)
         }
         return out

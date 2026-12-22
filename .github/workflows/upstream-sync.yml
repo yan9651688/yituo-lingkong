@@ -1,0 +1,117 @@
+# 每日定时同步上游 walidboulanouar/freefall main 分支，并自动开同步 PR 触发全量 CI。
+# 遵循上游 scripts/ci/gate.py 策略：顶层 read-only、action 全量 SHA 锁定、显式 timeout-minutes。
+name: Upstream Sync
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "上游引用（默认 main，也可指定如 v0.4.0）"
+        required: false
+        default: "main"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: sync-upstream
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fetch upstream and attempt merge
+        id: merge
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+        run: |
+          set -euo pipefail
+          git config user.name "yituo-sync-bot"
+          git config user.email "yituo-sync-bot@users.noreply.github.com"
+
+          git remote add upstream https://github.com/walidboulanouar/freefall.git
+          git fetch --tags upstream "$UPSTREAM_REF"
+
+          UPSTREAM_SHA="$(git rev-parse FETCH_HEAD)"
+          SHORT_SHA="$(git rev-parse --short FETCH_HEAD)"
+          BEHIND="$(git rev-list --count HEAD..FETCH_HEAD)"
+          echo "behind=$BEHIND" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+
+          if [ "$BEHIND" -eq 0 ]; then
+            echo "已是上游最新提交 ($SHORT_SHA)，无需同步。"
+            exit 0
+          fi
+
+          BRANCH="sync/upstream-$(date -u +%Y%m%d)-${SHORT_SHA}"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          git checkout -b "$BRANCH"
+
+          COMMITS_LOG="$(git log --oneline --no-merges HEAD..FETCH_HEAD | head -n 40)"
+          printf 'commits<<EOF\n%s\nEOF\n' "$COMMITS_LOG" >> "$GITHUB_OUTPUT"
+
+          if git merge --no-edit -m "chore(sync): merge upstream/main (${SHORT_SHA})" FETCH_HEAD; then
+            echo "has_conflicts=false" >> "$GITHUB_OUTPUT"
+            git push origin "$BRANCH"
+          else
+            CONFLICTS="$(git diff --name-only --diff-filter=U | sort)"
+            printf 'conflicts<<EOF\n%s\nEOF\n' "$CONFLICTS" >> "$GITHUB_OUTPUT"
+            echo "has_conflicts=true" >> "$GITHUB_OUTPUT"
+            git merge --abort
+          fi
+
+      - name: Open or report upstream sync PR
+        if: steps.merge.outputs.behind != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ steps.merge.outputs.branch }}
+          SHORT_SHA: ${{ steps.merge.outputs.short_sha }}
+          BEHIND: ${{ steps.merge.outputs.behind }}
+          HAS_CONFLICTS: ${{ steps.merge.outputs.has_conflicts }}
+          COMMITS_LOG: ${{ steps.merge.outputs.commits }}
+          CONFLICTS: ${{ steps.merge.outputs.conflicts }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_CONFLICTS" = "false" ]; then
+            EXISTING="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+            if [ -n "$EXISTING" ]; then
+              echo "PR #$EXISTING already exists for $BRANCH"
+              exit 0
+            fi
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(sync): 同步上游 main (${SHORT_SHA}, +${BEHIND} commits)" \
+              --body "$(cat <<EOF
+          自动拉取上游 \`walidboulanouar/freefall\`（新增 ${BEHIND} 个提交，目标 \`${SHORT_SHA}\`），无合并冲突。
+
+          ### 上游新增提交摘要
+          \`\`\`text
+          ${COMMITS_LOG}
+          \`\`\`
+
+          ### 合并前检查清单
+          - [ ] 核对 \`patches/upstream-prs.md\` 中是否存在已被上游正式合入的临时 PR 补丁（如有则撤回）
+          - [ ] 确认全量 CI（\`make ci\` 与易拓回归测试）通过
+          - [ ] 确认 \`update.py\` / \`Freefall-Info.plist\` / 易拓登录边界未被上游覆盖
+          EOF
+          )"
+          else
+            echo "::warning::上游同步存在合并冲突，涉及文件："
+            echo "$CONFLICTS"
+            exit 1
+          fi

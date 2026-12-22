@@ -42,7 +42,7 @@ from urllib.parse import urljoin, urlsplit
 
 # The public repo the releases come from. scripts/export_public.py rewrites
 # it to the repo named by --repo-url.
-FEED_REPO = "walidboulanouar/freefall"
+FEED_REPO = "yan9651688/yituo-lingkong"
 USER_AGENT = "Freefall-update-check"
 TIMEOUT = 10.0  # seconds per connect and per read
 MANIFEST_NAME = "freefall-update.json"
@@ -53,7 +53,13 @@ MAX_SIGNATURE_BYTES = 4 * 1024
 MAX_ASSET_BYTES = 2 * 1024 * 1024 * 1024  # a manifest asking for more is refused
 MAX_REDIRECTS = 5
 GITHUB_HOSTS = frozenset(
-    {"github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
+    {
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "www.yituohub.si",
+    }
 )
 PLATFORMS = ("macos-arm64", "windows-x64", "linux-x86_64")
 KEYS_FILE = Path(__file__).with_name("update_keys.json")

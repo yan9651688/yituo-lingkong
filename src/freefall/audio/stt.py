@@ -433,4 +433,8 @@ def make_stt(spec: str, config: Config) -> STT:
         return LocalTranscription(spec, normalize_language(language))
     if vendor == "gemini":
         return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language)
+    if vendor == "yituo":
+        from ..yituo_ext import make_yituo_stt
+
+        return make_yituo_stt(model, config)
     raise ValueError(f"unknown STT {spec!r}")

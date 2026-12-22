@@ -626,3 +626,9 @@ def split_spec(spec: str) -> tuple[str, str]:
     if not sep:
         return vendor.strip().lower(), ""
     return vendor.strip().lower(), rest.strip()
+
+
+# 易拓扩展挂载点（EOF 注册，避免修改上游字典正文产生同步冲突）
+from .yituo_ext import register_config as _yituo_register_config
+
+_yituo_register_config(DEFAULT_KEY_ENVS, DEFAULT_BASE_URLS)

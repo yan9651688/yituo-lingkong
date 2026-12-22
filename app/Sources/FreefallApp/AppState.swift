@@ -137,6 +137,9 @@ final class AppState: ObservableObject {
     static var memoryDirectory = MemoryStore.defaultDirectory
     static let shared = AppState(memory: MemoryStore(directory: memoryDirectory))
 
+    /// 易拓账号设备授权与模型目录控制器（独立模块挂载点）。
+    lazy var yituoAccount = YituoAccountController()
+
     @Published var mode: InputMode {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
@@ -273,7 +276,8 @@ final class AppState: ObservableObject {
     /// The running session keeps its engine; swap it for the new settings.
     func speechChanged() {
         session?.speakLive = liveVoice
-        session?.setSpeech(speechSettings, key: { KeychainStore.read(account: "OPENAI_API_KEY") })
+        let allowOpenAITTS = provider != YituoConfig.providerName
+        session?.setSpeech(speechSettings, key: { allowOpenAITTS ? KeychainStore.read(account: "OPENAI_API_KEY") : nil })
     }
 
     /// "Play a test reply" (onboarding and Settings > Voice): one fixed line in

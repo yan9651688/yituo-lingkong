@@ -389,7 +389,7 @@ KEY_ENV_FOR = {
 # Freefall.app: provider names in Settings -> brain vendor. Keys live in the
 # login Keychain (service ai.freefall.app, account = env var name) and reach
 # only the brain the app starts, as that process's environment.
-APP_ID = "ai.freefall.app"
+APP_ID = "ai.yituo.lingkong"
 APP_PROVIDERS = {
     "openrouter": "openrouter",
     "openai": "openai",
@@ -1940,3 +1940,9 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+# 易拓扩展挂载点（EOF 注册）
+from .yituo_ext import register_cli_maps as _yituo_register_cli_maps
+
+_yituo_register_cli_maps(KEY_ENV_FOR, APP_PROVIDERS)
