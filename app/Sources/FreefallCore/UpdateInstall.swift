@@ -235,7 +235,9 @@ public final class UpdateInstaller {
                 mounter.detach(mount, device: device)
                 try? fm.removeItem(at: mount)
             }
-            let source = mount.appendingPathComponent("Freefall.app")
+            let branded = mount.appendingPathComponent("\(YituoConfig.appName).app")
+            let fallback = mount.appendingPathComponent("Freefall.app")
+            let source = fm.fileExists(atPath: branded.path) ? branded : fallback
             // attributesOfItem does not follow a final symlink (lstat): a link
             // named Freefall.app pointing anywhere else is refused, not copied.
             guard let type = (try? fm.attributesOfItem(atPath: source.path))?[.type] as? FileAttributeType else {

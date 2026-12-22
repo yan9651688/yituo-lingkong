@@ -99,6 +99,6 @@ import Testing
 }
 
 @Test func demoLineDoesNotPromiseNothingLeavesTheMac() {
-    #expect(OnboardingView.demoLine.hasPrefix("Demo runs on this Mac and never acts."))
-    #expect(!OnboardingView.demoLine.contains("Nothing leaves"))
+    #expect(OnboardingView.demoLine.contains("演练模式"))
+    #expect(!OnboardingView.demoLine.contains("Freefall"))
 }

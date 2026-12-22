@@ -1,11 +1,9 @@
-"""易拓 AI（Yituo）多协议模型适配器。
+"""易拓 AI（Yituo）纯 GPT（gpt-codex 分组）模型适配器。
 
-单一口径 `yituo:<model>` 使用用户的易拓 API 密钥调用 https://www.yituohub.si，
-按模型族自动复用 Freefall 原生适配器：
-- Claude -> Anthropic Messages (/v1/messages)
-- Gemini -> Gemini Native (/v1beta/models/{model}:streamGenerateContent?alt=sse)
-- Codex / GPT-5 -> 易拓兼容 Responses (/v1/responses，强制 store=false、无 max_output_tokens、顶层 instructions)
-- 其他视觉模型 -> OpenAI Chat Completions (/v1/chat/completions)
+单一口径 `yituo:<model>` 使用用户的易拓 gpt-codex 令牌调用 https://www.yituohub.si：
+- 严禁调用 Claude / Anthropic 模型；
+- GPT-5 / GPT-6 / Codex -> 易拓兼容 Responses (/v1/responses，强制 store=false、无 max_output_tokens、顶层 instructions)；
+- 其他 GPT 视觉模型 -> OpenAI Chat Completions (/v1/chat/completions)。
 """
 
 from __future__ import annotations
@@ -18,15 +16,15 @@ import httpx
 
 from ..yituo_ext import (
     YITUO_BASE_URL,
+    YITUO_DEFAULT_MODEL,
     infer_coordinate_space,
     infer_yituo_protocol,
     is_allowed_yituo_url,
+    is_forbidden_yituo_model,
     normalize_yituo_origin,
 )
 from ._http import _safe_error_text
-from .anthropic import AnthropicProvider
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec, parse_retry_after
-from .gemini import GeminiProvider
 from .openai_compatible import OpenAICompatibleProvider
 from .openai_responses import image_part
 
@@ -138,15 +136,15 @@ class YituoResponsesProvider:
                         self.timing.output_tokens = usage.get("output_tokens")
                         return
                     elif kind in ("error", "response.failed", "response.incomplete", "response.refusal.done"):
-                        raise ProviderError(f"Yituo Responses: {kind}")
+                        raise ProviderError(f"易拓响应流异常: {kind}")
                 if not saw_event:
                     kind = response.headers.get("content-type", "").split(";")[0] or "no content type"
-                    raise ProviderError(f"{host} sent no stream events (reply type {kind})")
-                raise ProviderError("Responses stream ended prematurely")
+                    raise ProviderError(f"{host} 未返回流式事件（{kind}）")
+                raise ProviderError("易拓响应流提前中断")
 
 
 class YituoProvider:
-    """易拓 AI 统一看屏规划器入口（yituo:<model>）。"""
+    """易拓 AI 统一看屏规划器入口（yituo:<gpt-model>，仅允许 gpt-codex 渠道 GPT 模型）。"""
 
     supports_images = True
     supports_audio_in = False
@@ -164,7 +162,11 @@ class YituoProvider:
         if not is_allowed_yituo_url(base_url):
             raise ProviderError("易拓接口地址校验失败，仅允许连接 https://www.yituohub.si")
 
-        self.model = model.strip()
+        chosen = (model or "").strip() or YITUO_DEFAULT_MODEL
+        if is_forbidden_yituo_model(chosen):
+            raise ProviderError("易拓·灵控仅使用 GPT 模型（gpt-codex 分组），不支持 Claude 模型")
+
+        self.model = chosen
         self.name = f"yituo:{self.model}"
         self._key = api_key.strip()
         self.origin = normalize_yituo_origin(base_url)
@@ -175,10 +177,6 @@ class YituoProvider:
         self.timing = StreamTiming()
 
     def _build_delegate(self):
-        if self.protocol == "anthropic":
-            return AnthropicProvider(self.model, self._key, f"{self.origin}/v1")
-        if self.protocol == "gemini":
-            return GeminiProvider(self.model, self._key, f"{self.origin}/v1beta")
         if self.protocol == "openai-responses":
             return YituoResponsesProvider(self.model, api_key=self._key, base_url=f"{self.origin}/v1")
         provider = OpenAICompatibleProvider(self.model, self._key, f"{self.origin}/v1", vendor="yituo")

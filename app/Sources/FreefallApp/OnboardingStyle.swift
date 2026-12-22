@@ -260,7 +260,7 @@ struct OBSwitch: View {
                     }
                 }
                 Spacer(minLength: 8)
-                Text(isOn ? "On" : "Off").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+                Text(isOn ? "已开" : "关闭").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
                 ZStack(alignment: isOn ? .trailing : .leading) {
                     Capsule().fill(isOn ? OB.action : OB.line).frame(width: 38, height: 22)
                     Circle().fill(.white).frame(width: 18, height: 18).padding(2)
@@ -271,7 +271,7 @@ struct OBSwitch: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .obControl(title, hint: hint, value: isOn ? "On" : "Off")
+        .obControl(title, hint: hint, value: isOn ? "已开" : "关闭")
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -279,8 +279,8 @@ struct OBSwitch: View {
 /// "On" with a check, or "Off" with an empty circle.
 struct OBStatusTag: View {
     let on: Bool
-    var onText = "On"
-    var offText = "Off"
+    var onText = "已开"
+    var offText = "关闭"
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 13, weight: .semibold))

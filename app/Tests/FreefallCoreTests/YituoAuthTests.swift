@@ -3,17 +3,6 @@ import Testing
 @testable import FreefallCore
 
 @Suite struct YituoAuthTests {
-    private static func makeDevice(code: String = "BCDF-GHJK", origin: String = YituoConfig.origin) -> YituoDeviceStart {
-        YituoDeviceStart(
-            deviceCode: "secret-device-code-never-logged",
-            userCode: code,
-            verificationURI: "\(origin)/app-authorize",
-            verificationURIComplete: "\(origin)/app-authorize?code=\(code)",
-            expiresIn: 600,
-            interval: 5
-        )
-    }
-
     private static func httpJSON(_ status: Int, _ obj: Any, headers: [String: String] = [:]) -> (Data, HTTPURLResponse) {
         let data = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data()
         let resp = HTTPURLResponse(
@@ -25,124 +14,138 @@ import Testing
         return (data, resp)
     }
 
-    @Test func browserLinksCarryRedirectAndOptionalInvite() throws {
-        let plain = try YituoAuth.buildBrowserLinks(device: Self.makeDevice(), inviteURL: "")
-        #expect(plain.login.absoluteString == "https://www.yituohub.si/sign-in?redirect=/app-authorize?code%3DBCDF-GHJK"
-                || plain.login.absoluteString == "https://www.yituohub.si/sign-in?redirect=%2Fapp-authorize%3Fcode%3DBCDF-GHJK")
-        let loginComp = try #require(URLComponents(url: plain.login, resolvingAgainstBaseURL: false))
-        #expect(loginComp.path == "/sign-in")
-        #expect(loginComp.queryItems?.first(where: { $0.name == "redirect" })?.value == "/app-authorize?code=BCDF-GHJK")
-        #expect(loginComp.queryItems?.first(where: { $0.name == "aff" }) == nil)
-
-        let withAff = try YituoAuth.buildBrowserLinks(
-            device: Self.makeDevice(),
-            inviteURL: "https://www.yituohub.si/sign-up?aff=TEAM42"
-        )
-        let regComp = try #require(URLComponents(url: withAff.register, resolvingAgainstBaseURL: false))
-        #expect(regComp.path == "/sign-up")
-        #expect(regComp.queryItems?.first(where: { $0.name == "aff" })?.value == "TEAM42")
-        #expect(regComp.queryItems?.first(where: { $0.name == "redirect" })?.value == "/app-authorize?code=BCDF-GHJK")
-    }
-
-    @Test func browserLinksRejectForeignOriginAndBadInvite() {
-        #expect(throws: YituoAuthError.self) {
-            _ = try YituoAuth.buildBrowserLinks(device: Self.makeDevice(origin: "https://evil.example"))
+    @Test func directLoginRedeemsCodexGPTKeyAndLogsOutSession() async throws {
+        actor Tracker {
+            var paths: [String] = []
+            func add(_ p: String) { paths.append(p) }
         }
-        #expect(throws: YituoAuthError.self) {
-            _ = try YituoAuth.buildBrowserLinks(
-                device: Self.makeDevice(),
-                inviteURL: "https://evil.example/sign-up?aff=TEAM42"
-            )
-        }
-    }
+        let tracker = Tracker()
 
-    @Test func pollHandlesPendingSlowDownAndGrantsOnce() async throws {
-        actor State {
-            var calls = 0
-            var sleeps: [TimeInterval] = []
-            func next() -> Int { calls += 1; return calls }
-            func recordSleep(_ s: TimeInterval) { sleeps.append(s) }
-        }
-        let state = State()
-        let start = Date(timeIntervalSince1970: 1_000)
-
-        let grant = try await YituoAuth.pollUntilGranted(
-            device: Self.makeDevice(),
-            startedAt: start,
-            now: { start },
-            sleep: { s in await state.recordSleep(s) },
-            send: { _ in
-                let idx = await state.next()
-                if idx == 1 {
-                    return Self.httpJSON(200, ["success": false, "error": "authorization_pending", "interval": 5])
+        let outcome = try await YituoAuth.login(
+            username: "alice",
+            password: "pw",
+            send: { req in
+                let path = req.url?.path ?? ""
+                await tracker.add(path)
+                switch path {
+                case "/api/user/login":
+                    return Self.httpJSON(200, [
+                        "success": true,
+                        "data": [
+                            "access_token": "temp-token",
+                            "user": ["id": 7, "username": "alice", "display_name": "Alice"],
+                        ],
+                    ])
+                case "/api/codex/setup-code":
+                    #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer temp-token")
+                    #expect(req.value(forHTTPHeaderField: "New-Api-User") == "7")
+                    return Self.httpJSON(200, ["success": true, "data": ["code": "setup-123"]])
+                case "/api/codex/setup":
+                    return Self.httpJSON(200, [
+                        "success": true,
+                        "data": [
+                            "api_key": "sk-yituo-gpt-codex-key",
+                            "base_url": YituoConfig.baseURL,
+                            "model": "gpt-6.1-sol",
+                        ],
+                    ])
+                case "/api/user/auth/logout":
+                    return Self.httpJSON(200, ["success": true])
+                default:
+                    Issue.record("unexpected path \(path)")
+                    return Self.httpJSON(404, ["success": false])
                 }
-                if idx == 2 {
-                    return Self.httpJSON(200, ["success": false, "error": "slow_down", "interval": 10])
-                }
-                return Self.httpJSON(200, [
-                    "success": true,
-                    "message": "",
-                    "data": [
-                        "api_key": "sk-yituo-swift-test-key",
-                        "base_url": YituoConfig.baseURL,
-                        "group": "default",
-                        "app_id": YituoConfig.appID,
-                        "user": ["id": 7, "username": "alice", "display_name": "Alice"],
-                    ],
-                ])
             }
         )
 
-        #expect(grant.apiKey == "sk-yituo-swift-test-key")
+        guard case .granted(let grant) = outcome else {
+            Issue.record("expected granted outcome")
+            return
+        }
+        #expect(grant.apiKey == "sk-yituo-gpt-codex-key")
+        #expect(grant.group == "gpt-codex")
+        #expect(grant.recommendedModel == "gpt-6.1-sol")
         #expect(grant.user.displayName == "Alice")
-        let recorded = await state.sleeps
-        #expect(recorded == [5, 5, 10])
+        #expect(await tracker.paths == [
+            "/api/user/login",
+            "/api/codex/setup-code",
+            "/api/codex/setup",
+            "/api/user/auth/logout",
+        ])
     }
 
-    @Test func pollStopsAfterThreeConsecutiveNetworkErrors() async {
-        actor Counter {
-            var count = 0
-            func inc() { count += 1 }
-        }
-        let counter = Counter()
-        let start = Date(timeIntervalSince1970: 1_000)
+    @Test func loginSupportsTwoFAAndRegisterCarriesSliderToken() async throws {
+        let twoFA = try await YituoAuth.login(
+            username: "bob",
+            password: "pw",
+            send: { _ in
+                Self.httpJSON(200, [
+                    "success": true,
+                    "data": ["require_verification": true, "flow_token": "f-1", "expires_at": 999],
+                ])
+            }
+        )
+        #expect(twoFA == .requiresTwoFA(YituoTwoFAChallenge(flowToken: "f-1", expiresAt: 999)))
 
-        do {
-            _ = try await YituoAuth.pollUntilGranted(
-                device: Self.makeDevice(),
-                startedAt: start,
-                now: { start },
-                sleep: { _ in },
-                send: { _ in
-                    await counter.inc()
-                    throw URLError(.notConnectedToInternet)
+        actor HeaderBox {
+            var token: String?
+            func set(_ v: String?) { token = v }
+        }
+        let box = HeaderBox()
+        let regGrant = try await YituoAuth.register(
+            username: "newuser",
+            password: "pw",
+            sliderToken: "proof-xyz",
+            send: { req in
+                switch req.url?.path ?? "" {
+                case "/api/user/register":
+                    await box.set(req.value(forHTTPHeaderField: "X-Slider-Token"))
+                    return Self.httpJSON(200, ["success": true, "message": ""])
+                case "/api/user/login":
+                    return Self.httpJSON(200, [
+                        "success": true,
+                        "data": [
+                            "access_token": "tok2",
+                            "user": ["id": 9, "username": "newuser", "display_name": "newuser"],
+                        ],
+                    ])
+                case "/api/codex/setup-code":
+                    return Self.httpJSON(200, ["success": true, "data": ["code": "c2"]])
+                case "/api/codex/setup":
+                    return Self.httpJSON(200, [
+                        "success": true,
+                        "data": ["api_key": "sk-new-gpt", "base_url": YituoConfig.baseURL, "model": "gpt-6-sol"],
+                    ])
+                default:
+                    return Self.httpJSON(200, ["success": true])
                 }
-            )
-            Issue.record("expected network_error")
-        } catch let err as YituoAuthError {
-            #expect(err.code == "network_error")
-        } catch {
-            Issue.record("unexpected error \(error)")
-        }
-        #expect(await counter.count == 3)
+            }
+        )
+        #expect(await box.token == "proof-xyz")
+        #expect(regGrant.group == "gpt-codex")
+        #expect(regGrant.recommendedModel == "gpt-6-sol")
     }
 
-    @Test func modelCatalogFiltersVisionAndDetects401() async throws {
+    @Test func modelCatalogOnlyAllowsGPTVisionAndBlocksClaude() async throws {
         let models = try await YituoModelCatalog.fetchModels(
             apiKey: "sk-valid",
             send: { _ in
                 Self.httpJSON(200, [
                     "data": [
-                        ["id": "gpt-image-1", "owned_by": "openai"],
+                        ["id": "gpt-image-2", "owned_by": "openai"],
+                        ["id": "codex-auto-review", "owned_by": "openai"],
                         ["id": "whisper-1", "owned_by": "openai"],
-                        ["id": "gpt-5.2-codex", "owned_by": "codex"],
-                        ["id": "gemini-2.5-flash", "owned_by": "google"],
                         ["id": "claude-sonnet-4-5", "owned_by": "anthropic"],
+                        ["id": "gemini-2.5-flash", "owned_by": "google"],
+                        ["id": "gpt-5.5", "owned_by": "openai"],
+                        ["id": "gpt-6-sol", "owned_by": "openai"],
+                        ["id": "gpt-6.1-sol", "owned_by": "openai"],
                     ]
                 ])
             }
         )
-        #expect(models.map(\.id) == ["claude-sonnet-4-5", "gemini-2.5-flash", "gpt-5.2-codex"])
+        #expect(models.map(\.id) == ["gpt-6.1-sol", "gpt-6-sol", "gpt-5.5"])
+        #expect(models.allSatisfy { !$0.id.lowercased().contains("claude") })
 
         await #expect(throws: YituoModelError.unauthorized) {
             _ = try await YituoModelCatalog.fetchModels(

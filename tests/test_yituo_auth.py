@@ -1,276 +1,175 @@
-"""易拓 OAuth 2.0 设备授权状态机离线回归测试（覆盖 YITUO_APP_AUTH_AGENT.md §9 验收清单）。"""
+"""易拓直接注册/登录与 gpt-codex 令牌领取离线回归测试。"""
 
 from __future__ import annotations
 
 import json
-import threading
 
 import httpx
 import pytest
 
 from freefall.yituo_auth import (
-    DeviceAuthStart,
     YituoAuthError,
-    build_yituo_browser_links,
-    sign_in_with_yituo,
+    login_with_password,
+    register_and_login,
+    verify_login_two_fa,
 )
-from freefall.yituo_ext import YITUO_APP_ID, YITUO_BASE_URL, YITUO_ORIGIN
+from freefall.yituo_ext import YITUO_BASE_URL, YITUO_GROUP
 
 
-def _device(code: str = "BCDF-GHJK", origin: str = YITUO_ORIGIN) -> DeviceAuthStart:
-    return DeviceAuthStart(
-        device_code="secret-device-code-never-logged",
-        user_code=code,
-        verification_uri=f"{origin}/app-authorize",
-        verification_uri_complete=f"{origin}/app-authorize?code={code}",
-        expires_in=600,
-        interval=5,
-    )
-
-
-def test_browser_links_with_and_without_invite():
-    links_plain = build_yituo_browser_links(_device())
-    assert links_plain.login == "https://www.yituohub.si/sign-in?redirect=%2Fapp-authorize%3Fcode%3DBCDF-GHJK"
-    assert links_plain.register == "https://www.yituohub.si/sign-up?redirect=%2Fapp-authorize%3Fcode%3DBCDF-GHJK"
-
-    links_aff = build_yituo_browser_links(_device(), invite_url="https://www.yituohub.si/sign-up?aff=TEAM42")
-    assert links_aff.login == "https://www.yituohub.si/sign-in?aff=TEAM42&redirect=%2Fapp-authorize%3Fcode%3DBCDF-GHJK"
-    assert links_aff.register == "https://www.yituohub.si/sign-up?aff=TEAM42&redirect=%2Fapp-authorize%3Fcode%3DBCDF-GHJK"
-
-
-def test_browser_links_reject_foreign_origin_or_bad_invite():
-    with pytest.raises(YituoAuthError):
-        build_yituo_browser_links(_device(origin="https://evil.example"))
-    with pytest.raises(YituoAuthError):
-        build_yituo_browser_links(_device(), invite_url="https://evil.example/sign-up?aff=TEAM42")
-    with pytest.raises(YituoAuthError):
-        build_yituo_browser_links(_device(), invite_url="https://www.yituohub.si/sign-up?aff=")
-
-
-def test_sign_in_pending_slow_down_then_success():
+def test_login_and_redeem_gpt_codex_grant_then_logout():
     calls: list[str] = []
-    sleeps: list[float] = []
-    now = [0.0]
-
-    def fake_sleep(s: float) -> None:
-        sleeps.append(s)
-        now[0] += s
-
-    token_responses = [
-        httpx.Response(200, json={"success": False, "error": "authorization_pending", "interval": 5}),
-        httpx.Response(200, json={"success": False, "error": "slow_down", "interval": 10}),
-        httpx.Response(
-            200,
-            json={
-                "success": True,
-                "message": "",
-                "data": {
-                    "api_key": "sk-yituo-test-key-12345678",
-                    "base_url": YITUO_BASE_URL,
-                    "group": "default",
-                    "app_id": YITUO_APP_ID,
-                    "user": {"id": 42, "username": "alice", "display_name": "Alice"},
-                },
-            },
-        ),
-    ]
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
-        if request.url.path == "/api/app-auth/device":
+        if request.url.path == "/api/user/login":
+            body = json.loads(request.content)
+            assert body == {"username": "alice", "password": "secret-password"}
             return httpx.Response(
                 200,
                 json={
                     "success": True,
                     "message": "",
                     "data": {
-                        "device_code": "secret-dc",
-                        "user_code": "GLCX-LPWX",
-                        "verification_uri": f"{YITUO_ORIGIN}/app-authorize",
-                        "verification_uri_complete": f"{YITUO_ORIGIN}/app-authorize?code=GLCX-LPWX",
-                        "expires_in": 600,
-                        "interval": 5,
+                        "access_token": "temp-session-token",
+                        "user": {"id": 42, "username": "alice", "display_name": "Alice"},
                     },
                 },
             )
-        assert request.url.path == "/api/app-auth/token"
-        body = json.loads(request.content)
-        assert body == {"device_code": "secret-dc"}
-        return token_responses.pop(0)
+        if request.url.path == "/api/codex/setup-code":
+            assert request.headers["authorization"] == "Bearer temp-session-token"
+            assert request.headers["new-api-user"] == "42"
+            return httpx.Response(200, json={"success": True, "data": {"code": "one-time-code"}})
+        if request.url.path == "/api/codex/setup":
+            assert json.loads(request.content) == {"code": "one-time-code"}
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {
+                        "api_key": "sk-yituo-gpt-codex-key-1234",
+                        "base_url": YITUO_BASE_URL,
+                        "model": "gpt-6.1-sol",
+                    },
+                },
+            )
+        if request.url.path == "/api/user/auth/logout":
+            return httpx.Response(200, json={"success": True})
+        raise AssertionError(f"unexpected path: {request.url.path}")
 
-    opened: list[str] = []
-    shown: list[str] = []
-    grant = sign_in_with_yituo(
-        open_url=opened.append,
-        show_code=lambda code, _links: shown.append(code),
+    outcome = login_with_password("alice", "secret-password", transport=httpx.MockTransport(handler))
+    assert outcome.two_fa is None
+    assert outcome.grant is not None
+    assert outcome.grant.api_key == "sk-yituo-gpt-codex-key-1234"
+    assert outcome.grant.group == YITUO_GROUP
+    assert outcome.grant.recommended_model == "gpt-6.1-sol"
+    assert outcome.grant.user.display_name == "Alice"
+    assert calls == [
+        "/api/user/login",
+        "/api/codex/setup-code",
+        "/api/codex/setup",
+        "/api/user/auth/logout",
+    ]
+
+
+def test_login_two_fa_challenge_and_verify():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/user/login":
+            return httpx.Response(
+                200,
+                json={"success": True, "data": {"require_verification": True, "flow_token": "flow-xyz", "expires_at": 999}},
+            )
+        if request.url.path == "/api/user/login/verify":
+            body = json.loads(request.content)
+            assert body == {"flow_token": "flow-xyz", "method": "2fa", "code": "123456"}
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {
+                        "access_token": "verified-token",
+                        "user": {"id": 9, "username": "bob", "display_name": "Bob"},
+                    },
+                },
+            )
+        if request.url.path == "/api/codex/setup-code":
+            return httpx.Response(200, json={"success": True, "data": {"code": "c2"}})
+        if request.url.path == "/api/codex/setup":
+            return httpx.Response(
+                200,
+                json={"success": True, "data": {"api_key": "sk-bob-gpt", "base_url": YITUO_BASE_URL, "model": "gpt-6-sol"}},
+            )
+        return httpx.Response(200, json={"success": True})
+
+    transport = httpx.MockTransport(handler)
+    first = login_with_password("bob", "pw", transport=transport)
+    assert first.grant is None
+    assert first.two_fa is not None
+    assert first.two_fa.flow_token == "flow-xyz"
+
+    grant = verify_login_two_fa(first.two_fa.flow_token, "123456", transport=transport)
+    assert grant.api_key == "sk-bob-gpt"
+    assert grant.group == "gpt-codex"
+    assert grant.recommended_model == "gpt-6-sol"
+
+
+def test_register_sends_slider_token_and_auto_logs_in():
+    seen_slider: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/user/register":
+            seen_slider.append(request.headers.get("x-slider-token", ""))
+            return httpx.Response(200, json={"success": True, "message": ""})
+        if request.url.path == "/api/user/login":
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {
+                        "access_token": "reg-tok",
+                        "user": {"id": 100, "username": "newbie", "display_name": "newbie"},
+                    },
+                },
+            )
+        if request.url.path == "/api/codex/setup-code":
+            return httpx.Response(200, json={"success": True, "data": {"code": "c3"}})
+        if request.url.path == "/api/codex/setup":
+            return httpx.Response(
+                200,
+                json={"success": True, "data": {"api_key": "sk-newbie-gpt", "base_url": YITUO_BASE_URL, "model": "gpt-6.1-sol"}},
+            )
+        return httpx.Response(200, json={"success": True})
+
+    grant = register_and_login(
+        "newbie",
+        "StrongPass123",
+        slider_token="slider-proof-abc",
         transport=httpx.MockTransport(handler),
-        clock=lambda: now[0],
-        sleep_fn=fake_sleep,
     )
-
-    assert shown == ["GLCX-LPWX"]
-    assert opened == ["https://www.yituohub.si/sign-in?redirect=%2Fapp-authorize%3Fcode%3DGLCX-LPWX"]
-    # 首次轮询前也等待，收到 slow_down 后改用 10s
-    assert sleeps == [5.0, 5.0, 10.0]
-    assert calls.count("/api/app-auth/device") == 1
-    assert grant.api_key == "sk-yituo-test-key-12345678"
-    assert grant.user.display_name == "Alice"
+    assert seen_slider == ["slider-proof-abc"]
+    assert grant.api_key == "sk-newbie-gpt"
+    assert grant.group == "gpt-codex"
 
 
-@pytest.mark.parametrize(
-    "err_code",
-    ["access_denied", "expired_token", "invalid_grant", "token_limit", "token_disabled", "unknown_code"],
-)
-def test_sign_in_stops_on_terminal_errors(err_code: str):
-    device_calls = 0
+def test_login_rejects_foreign_origin_and_bad_setup_base_url():
+    with pytest.raises(YituoAuthError) as exc_info:
+        login_with_password("alice", "pw", origin="https://evil.example")
+    assert exc_info.value.code == "invalid_origin"
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal device_calls
-        if request.url.path == "/api/app-auth/device":
-            device_calls += 1
+    def bad_base_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/user/login":
             return httpx.Response(
                 200,
-                json={
-                    "success": True,
-                    "data": {
-                        "device_code": "secret-dc",
-                        "user_code": "ABCD-2345",
-                        "verification_uri": f"{YITUO_ORIGIN}/app-authorize",
-                        "verification_uri_complete": f"{YITUO_ORIGIN}/app-authorize?code=ABCD-2345",
-                        "expires_in": 600,
-                        "interval": 5,
-                    },
-                },
+                json={"success": True, "data": {"access_token": "tok", "user": {"id": 1, "username": "a", "display_name": "A"}}},
             )
-        return httpx.Response(200, json={"success": False, "error": err_code, "message": "failed"})
-
-    with pytest.raises(YituoAuthError) as exc_info:
-        sign_in_with_yituo(
-            open_url=lambda _: None,
-            show_code=lambda _c, _l: None,
-            transport=httpx.MockTransport(handler),
-            sleep_fn=lambda _: None,
-        )
-    assert exc_info.value.code == err_code
-    assert "secret-dc" not in str(exc_info.value)
-    assert device_calls == 1
-
-
-def test_sign_in_stops_after_three_consecutive_network_failures():
-    token_attempts = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal token_attempts
-        if request.url.path == "/api/app-auth/device":
+        if request.url.path == "/api/codex/setup-code":
+            return httpx.Response(200, json={"success": True, "data": {"code": "c"}})
+        if request.url.path == "/api/codex/setup":
             return httpx.Response(
                 200,
-                json={
-                    "success": True,
-                    "data": {
-                        "device_code": "secret-dc",
-                        "user_code": "ABCD-2345",
-                        "verification_uri": f"{YITUO_ORIGIN}/app-authorize",
-                        "verification_uri_complete": f"{YITUO_ORIGIN}/app-authorize?code=ABCD-2345",
-                        "expires_in": 600,
-                        "interval": 5,
-                    },
-                },
+                json={"success": True, "data": {"api_key": "sk-x", "base_url": "https://evil.example/v1", "model": "gpt-6.1-sol"}},
             )
-        token_attempts += 1
-        raise httpx.ConnectError("offline")
+        return httpx.Response(200, json={"success": True})
 
-    with pytest.raises(YituoAuthError) as exc_info:
-        sign_in_with_yituo(
-            open_url=lambda _: None,
-            show_code=lambda _c, _l: None,
-            transport=httpx.MockTransport(handler),
-            sleep_fn=lambda _: None,
-        )
-    assert exc_info.value.code == "network_error"
-    assert token_attempts == 3
-
-
-def test_sign_in_respects_http_429_and_rejects_foreign_base_url():
-    def handler_429(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/app-auth/device":
-            return httpx.Response(429, headers={"Retry-After": "120"}, text="Too Many Requests")
-        raise AssertionError("should not poll")
-
-    with pytest.raises(YituoAuthError) as exc_info:
-        sign_in_with_yituo(
-            open_url=lambda _: None,
-            show_code=lambda _c, _l: None,
-            transport=httpx.MockTransport(handler_429),
-            sleep_fn=lambda _: None,
-        )
-    assert exc_info.value.code == "rate_limited"
-    assert exc_info.value.retry_after == 120.0
-
-    def handler_bad_base(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/api/app-auth/device":
-            return httpx.Response(
-                200,
-                json={
-                    "success": True,
-                    "data": {
-                        "device_code": "secret-dc",
-                        "user_code": "ABCD-2345",
-                        "verification_uri": f"{YITUO_ORIGIN}/app-authorize",
-                        "verification_uri_complete": f"{YITUO_ORIGIN}/app-authorize?code=ABCD-2345",
-                        "expires_in": 600,
-                        "interval": 5,
-                    },
-                },
-            )
-        return httpx.Response(
-            200,
-            json={
-                "success": True,
-                "data": {
-                    "api_key": "sk-test",
-                    "base_url": "https://evil.example/v1",
-                    "group": "default",
-                    "app_id": YITUO_APP_ID,
-                    "user": {"id": 1, "username": "alice", "display_name": "Alice"},
-                },
-            },
-        )
-
-    with pytest.raises(YituoAuthError) as exc_info:
-        sign_in_with_yituo(
-            open_url=lambda _: None,
-            show_code=lambda _c, _l: None,
-            transport=httpx.MockTransport(handler_bad_base),
-            sleep_fn=lambda _: None,
-        )
-    assert exc_info.value.code == "invalid_response"
-
-
-def test_sign_in_cancels_cleanly():
-    cancel = threading.Event()
-    cancel.set()
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "success": True,
-                "data": {
-                    "device_code": "secret-dc",
-                    "user_code": "ABCD-2345",
-                    "verification_uri": f"{YITUO_ORIGIN}/app-authorize",
-                    "verification_uri_complete": f"{YITUO_ORIGIN}/app-authorize?code=ABCD-2345",
-                    "expires_in": 600,
-                    "interval": 5,
-                },
-            },
-        )
-
-    with pytest.raises(YituoAuthError) as exc_info:
-        sign_in_with_yituo(
-            open_url=lambda _: None,
-            show_code=lambda _c, _l: None,
-            cancel_event=cancel,
-            transport=httpx.MockTransport(handler),
-        )
-    assert exc_info.value.code == "cancelled"
+    with pytest.raises(YituoAuthError) as exc_info2:
+        login_with_password("a", "pw", transport=httpx.MockTransport(bad_base_handler))
+    assert exc_info2.value.code == "invalid_response"

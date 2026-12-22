@@ -1,7 +1,7 @@
 import Foundation
 
 /// 易拓 AI（Yituo）桌面端接入常量与安全边界。
-/// 严格遵循 YITUO_APP_AUTH_AGENT.md（RFC 8628 设备授权）。
+/// 直接注册/登录易拓账号，领取用户 gpt-codex 分组 GPT 令牌（禁用 Claude）。
 public enum YituoConfig {
     public static let origin = "https://www.yituohub.si"
     public static let baseURL = "https://www.yituohub.si/v1"
@@ -10,41 +10,9 @@ public enum YituoConfig {
     public static let keyAccount = "YITUO_API_KEY"
     public static let providerName = "Yituo"
     public static let bundleID = "ai.yituo.lingkong"
-    /// 推广邀请链接（空串表示未启用推广邀请，严禁使用占位符）。
-    public static let inviteURL = ""
+    public static let defaultGroup = "gpt-codex"
+    public static let defaultModel = "gpt-6.1-sol"
     public static let requestTimeout: TimeInterval = 15
-    public static let minPollInterval = 5
-    public static let maxConsecutiveNetworkFailures = 3
-}
-
-public struct YituoDeviceStart: Equatable, Sendable {
-    public let deviceCode: String
-    public let userCode: String
-    public let verificationURI: String
-    public let verificationURIComplete: String
-    public let expiresIn: Int
-    public let interval: Int
-
-    public init(
-        deviceCode: String,
-        userCode: String,
-        verificationURI: String,
-        verificationURIComplete: String,
-        expiresIn: Int,
-        interval: Int
-    ) {
-        self.deviceCode = deviceCode
-        self.userCode = userCode
-        self.verificationURI = verificationURI
-        self.verificationURIComplete = verificationURIComplete
-        self.expiresIn = expiresIn
-        self.interval = interval
-    }
-}
-
-public struct YituoBrowserLinks: Equatable, Sendable {
-    public let login: URL
-    public let register: URL
 }
 
 public struct YituoUserProfile: Codable, Equatable, Sendable {
@@ -63,15 +31,85 @@ public struct YituoGrant: Equatable, Sendable {
     public let apiKey: String
     public let baseURL: String
     public let group: String
+    public let recommendedModel: String
     public let appID: String
     public let user: YituoUserProfile
 
-    public init(apiKey: String, baseURL: String, group: String, appID: String, user: YituoUserProfile) {
+    public init(
+        apiKey: String,
+        baseURL: String,
+        group: String,
+        recommendedModel: String,
+        appID: String,
+        user: YituoUserProfile
+    ) {
         self.apiKey = apiKey
         self.baseURL = baseURL
         self.group = group
+        self.recommendedModel = recommendedModel
         self.appID = appID
         self.user = user
+    }
+}
+
+public struct YituoTwoFAChallenge: Equatable, Sendable {
+    public let flowToken: String
+    public let expiresAt: Int
+
+    public init(flowToken: String, expiresAt: Int) {
+        self.flowToken = flowToken
+        self.expiresAt = expiresAt
+    }
+}
+
+public enum YituoLoginOutcome: Equatable, Sendable {
+    case granted(YituoGrant)
+    case requiresTwoFA(YituoTwoFAChallenge)
+}
+
+public struct YituoSliderChallenge: Equatable, Sendable {
+    public let challengeID: String
+    public let width: Int
+    public let height: Int
+    public let pieceWidth: Int
+    public let pieceHeight: Int
+    public let pieceY: Int
+    public let backgroundImage: String
+    public let pieceImage: String
+    public let expiresAt: Int
+
+    public init(
+        challengeID: String,
+        width: Int,
+        height: Int,
+        pieceWidth: Int,
+        pieceHeight: Int,
+        pieceY: Int,
+        backgroundImage: String,
+        pieceImage: String,
+        expiresAt: Int
+    ) {
+        self.challengeID = challengeID
+        self.width = width
+        self.height = height
+        self.pieceWidth = pieceWidth
+        self.pieceHeight = pieceHeight
+        self.pieceY = pieceY
+        self.backgroundImage = backgroundImage
+        self.pieceImage = pieceImage
+        self.expiresAt = expiresAt
+    }
+}
+
+public struct YituoSliderPoint: Equatable, Sendable {
+    public let x: Int
+    public let y: Int
+    public let t: Int
+
+    public init(x: Int, y: Int, t: Int) {
+        self.x = x
+        self.y = y
+        self.t = t
     }
 }
 
@@ -87,12 +125,6 @@ public struct YituoAuthError: Error, Equatable, Sendable, LocalizedError {
     }
 
     public var errorDescription: String? { message }
-}
-
-public enum YituoPollOutcome: Equatable, Sendable {
-    case granted(YituoGrant)
-    case pending(interval: Int)
-    case slowDown(interval: Int)
 }
 
 public struct YituoModelOption: Equatable, Sendable, Identifiable {
@@ -114,7 +146,7 @@ public enum YituoModelError: Error, Equatable, Sendable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .unauthorized: return "易拓授权已失效，请重新登录。"
+        case .unauthorized: return "易拓登录已失效，请重新登录。"
         case .invalidAddress: return "易拓接口地址校验失败。"
         case .httpStatus(let code): return "获取模型列表失败（HTTP \(code)）。"
         case .invalidResponse: return "模型列表格式异常。"
@@ -123,7 +155,7 @@ public enum YituoModelError: Error, Equatable, Sendable, LocalizedError {
     }
 }
 
-/// 易拓设备授权与模型目录纯逻辑模块（不依赖 UI，支持 URLSession / Mock 注入全离线单测）。
+/// 易拓直接注册/登录与 gpt-codex 令牌领取纯逻辑模块（无 UI 依赖，支持 Mock 注入单测）。
 public enum YituoAuth {
     public typealias SendRequest = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
 
@@ -154,8 +186,7 @@ public enum YituoAuth {
         return (data, http)
     }
 
-    /// 校验 URL 严格属于预期 origin，不含 user/password/fragment。
-    static func validateOrigin(_ urlString: String, expectedOrigin: String) throws -> URLComponents {
+    static func validateOrigin(_ urlString: String, expectedOrigin: String) throws {
         guard let actual = URLComponents(string: urlString),
               let expected = URLComponents(string: expectedOrigin),
               actual.scheme?.lowercased() == expected.scheme?.lowercased(),
@@ -165,70 +196,35 @@ public enum YituoAuth {
               actual.password == nil,
               actual.fragment == nil
         else {
-            throw YituoAuthError(code: "invalid_response", message: "授权地址校验失败。")
+            throw YituoAuthError(code: "invalid_origin", message: "易拓地址校验失败。")
         }
-        return actual
     }
 
-    /// 按 YITUO_APP_AUTH_AGENT.md §4.3 构造同时携带顶层 aff 与单次编码 redirect 的登录/注册入口。
-    public static func buildBrowserLinks(
-        device: YituoDeviceStart,
-        inviteURL: String = YituoConfig.inviteURL,
-        origin: String = YituoConfig.origin
-    ) throws -> YituoBrowserLinks {
-        let consent = try validateOrigin(device.verificationURIComplete, expectedOrigin: origin)
-        let codeItems = (consent.queryItems ?? []).filter { $0.name == "code" }
-        guard consent.path == "/app-authorize",
-              !device.userCode.isEmpty,
-              codeItems.count == 1,
-              codeItems[0].value == device.userCode
-        else {
-            throw YituoAuthError(code: "invalid_response", message: "授权地址校验失败。")
+    private static func makeRequest(
+        origin: String,
+        path: String,
+        method: String = "GET",
+        body: Any? = nil,
+        headers: [String: String] = [:]
+    ) throws -> URLRequest {
+        let cleanOrigin = origin.hasSuffix("/") ? String(origin.dropLast()) : origin
+        try validateOrigin(cleanOrigin, expectedOrigin: YituoConfig.origin)
+        guard let url = URL(string: "\(cleanOrigin)\(path)") else {
+            throw YituoAuthError(code: "invalid_request", message: "易拓接口路径无效。")
         }
-
-        var aff = ""
-        let trimmedInvite = inviteURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedInvite.isEmpty {
-            let invite = try validateOrigin(trimmedInvite, expectedOrigin: origin)
-            let affItems = (invite.queryItems ?? []).filter { $0.name == "aff" }
-            guard invite.path == "/sign-up",
-                  affItems.count == 1,
-                  let value = affItems[0].value?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !value.isEmpty
-            else {
-                throw YituoAuthError(code: "invalid_invite", message: "请使用易拓账号中复制的完整邀请链接。")
-            }
-            aff = value
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = YituoConfig.requestTimeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("zh-CN", forHTTPHeaderField: "Accept-Language")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-
-        var redirectComp = URLComponents()
-        redirectComp.path = "/app-authorize"
-        redirectComp.queryItems = [URLQueryItem(name: "code", value: device.userCode)]
-        guard let redirectRelative = redirectComp.string else {
-            throw YituoAuthError(code: "invalid_response", message: "无法构造授权回跳地址。")
+        for (k, v) in headers {
+            request.setValue(v, forHTTPHeaderField: k)
         }
-
-        func makeEntry(_ path: String) throws -> URL {
-            guard var comp = URLComponents(string: origin) else {
-                throw YituoAuthError(code: "invalid_response", message: "易拓站点地址无效。")
-            }
-            comp.path = path
-            var items: [URLQueryItem] = []
-            if !aff.isEmpty {
-                items.append(URLQueryItem(name: "aff", value: aff))
-            }
-            items.append(URLQueryItem(name: "redirect", value: redirectRelative))
-            comp.queryItems = items
-            guard let url = comp.url else {
-                throw YituoAuthError(code: "invalid_response", message: "无法构造登录入口地址。")
-            }
-            return url
-        }
-
-        return YituoBrowserLinks(
-            login: try makeEntry("/sign-in"),
-            register: try makeEntry("/sign-up")
-        )
+        return request
     }
 
     private static func parseJSON(data: Data, response: HTTPURLResponse) throws -> [String: Any] {
@@ -236,271 +232,376 @@ public enum YituoAuth {
             let retry = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
             throw YituoAuthError(code: "rate_limited", message: "请求过于频繁，请稍后再试。", retryAfter: retry)
         }
-        if response.statusCode == 404 {
-            throw YituoAuthError(code: "not_found", message: "易拓应用授权接口暂不可用（HTTP 404）。")
-        }
+        let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         guard (200...299).contains(response.statusCode) else {
-            throw YituoAuthError(code: "http_error", message: "易拓服务返回异常状态（HTTP \(response.statusCode)）。")
+            let msg = (parsed?["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw YituoAuthError(
+                code: "http_error",
+                message: (msg?.isEmpty == false ? msg! : "易拓服务返回异常状态（HTTP \(response.statusCode)）。")
+            )
         }
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        guard let parsed else {
             throw YituoAuthError(code: "invalid_response", message: "易拓服务返回了无法解析的响应。")
         }
-        return obj
+        return parsed
     }
 
-    /// 接口一：POST /api/app-auth/device
-    public static func startDevice(
-        appID: String = YituoConfig.appID,
-        appName: String = YituoConfig.appName,
-        group: String = "",
-        origin: String = YituoConfig.origin,
-        send: @escaping SendRequest = { try await YituoAuth.defaultSend($0) }
-    ) async throws -> YituoDeviceStart {
-        guard let url = URL(string: "\(origin)/api/app-auth/device") else {
-            throw YituoAuthError(code: "invalid_request", message: "易拓地址无效。")
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = YituoConfig.requestTimeout
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let body: [String: String] = ["app_id": appID, "app_name": appName, "group": group]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let data: Data
-        let response: HTTPURLResponse
+    private static func perform(
+        _ request: URLRequest,
+        send: @escaping SendRequest
+    ) async throws -> (Data, HTTPURLResponse) {
         do {
-            (data, response) = try await send(request)
+            return try await send(request)
         } catch let err as YituoAuthError {
             throw err
         } catch {
             throw YituoAuthError(code: "network_error", message: "无法连接易拓服务器，请检查网络后重试。")
         }
+    }
 
+    /// 拉取注册滑块拼图；返回 nil 表示站点当前未开启滑块验证。
+    public static func fetchSliderChallenge(
+        origin: String = YituoConfig.origin,
+        send: @escaping SendRequest = { try await YituoAuth.defaultSend($0) }
+    ) async throws -> YituoSliderChallenge? {
+        let req = try makeRequest(origin: origin, path: "/api/user/slider-challenge")
+        let (data, response) = try await perform(req, send: send)
+        if response.statusCode == 404 {
+            return nil
+        }
         let json = try parseJSON(data: data, response: response)
         guard (json["success"] as? Bool) == true else {
             let msg = (json["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw YituoAuthError(code: "device_failed", message: (msg?.isEmpty == false ? msg! : "无法发起登录。"))
+            throw YituoAuthError(code: "slider_failed", message: msg?.isEmpty == false ? msg! : "安全验证加载失败。")
         }
         guard let payload = json["data"] as? [String: Any],
-              let deviceCode = (payload["device_code"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let userCode = (payload["user_code"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let verificationURI = (payload["verification_uri"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let verificationComplete = (payload["verification_uri_complete"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let expiresIn = payload["expires_in"] as? Int,
-              let interval = payload["interval"] as? Int,
-              !deviceCode.isEmpty, !userCode.isEmpty, expiresIn > 0, interval >= YituoConfig.minPollInterval
+              let cid = payload["challenge_id"] as? String,
+              let width = payload["width"] as? Int,
+              let height = payload["height"] as? Int,
+              let pieceWidth = payload["piece_width"] as? Int,
+              let pieceHeight = payload["piece_height"] as? Int,
+              let pieceY = payload["piece_y"] as? Int,
+              let bg = payload["background_image"] as? String,
+              let piece = payload["piece_image"] as? String,
+              let expiresAt = payload["expires_at"] as? Int,
+              !cid.isEmpty, width > 0, height > 0
         else {
-            throw YituoAuthError(code: "invalid_response", message: "授权响应字段不完整。")
+            throw YituoAuthError(code: "invalid_response", message: "滑块验证数据不完整。")
         }
-
-        _ = try validateOrigin(verificationURI, expectedOrigin: origin)
-        _ = try validateOrigin(verificationComplete, expectedOrigin: origin)
-
-        return YituoDeviceStart(
-            deviceCode: deviceCode,
-            userCode: userCode,
-            verificationURI: verificationURI,
-            verificationURIComplete: verificationComplete,
-            expiresIn: expiresIn,
-            interval: max(YituoConfig.minPollInterval, interval)
+        return YituoSliderChallenge(
+            challengeID: cid,
+            width: width,
+            height: height,
+            pieceWidth: pieceWidth,
+            pieceHeight: pieceHeight,
+            pieceY: pieceY,
+            backgroundImage: bg,
+            pieceImage: piece,
+            expiresAt: expiresAt
         )
     }
 
-    private static func terminalMessage(code: String, serverMessage: String?) -> String {
-        switch code {
-        case "access_denied": return "你拒绝了授权，或账号不可用。"
-        case "expired_token": return "授权已过期，请重新登录。"
-        case "invalid_grant": return "授权无效或已领取，请重新登录。"
-        case "token_limit": return "令牌数量已达上限，请到易拓官网删除不用的令牌后重试。"
-        case "token_disabled": return "应用令牌已被停用，请到易拓官网检查。"
-        default:
-            let msg = serverMessage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return msg.isEmpty ? "登录失败，请稍后重试。" : msg
+    /// 校验用户手动拖动的滑块轨迹，通过时返回一次性 slider_token。
+    public static func verifySlider(
+        challengeID: String,
+        x: Int,
+        durationMs: Int,
+        trail: [YituoSliderPoint],
+        origin: String = YituoConfig.origin,
+        send: @escaping SendRequest = { try await YituoAuth.defaultSend($0) }
+    ) async throws -> String? {
+        let trailPayload = trail.map { ["x": $0.x, "y": $0.y, "t": $0.t] }
+        let body: [String: Any] = [
+            "challenge_id": challengeID,
+            "x": x,
+            "duration_ms": durationMs,
+            "trail": trailPayload,
+        ]
+        let req = try makeRequest(origin: origin, path: "/api/user/slider-verify", method: "POST", body: body)
+        let (data, response) = try await perform(req, send: send)
+        let json = try parseJSON(data: data, response: response)
+        guard (json["success"] as? Bool) == true,
+              let payload = json["data"] as? [String: Any],
+              let token = (payload["slider_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty
+        else {
+            return nil
         }
+        return token
     }
 
-    /// 接口二单次轮询：POST /api/app-auth/token
-    public static func pollOnce(
-        deviceCode: String,
-        currentInterval: Int,
-        appID: String = YituoConfig.appID,
-        origin: String = YituoConfig.origin,
-        expectedBaseURL: String = YituoConfig.baseURL,
-        send: @escaping SendRequest = { try await YituoAuth.defaultSend($0) }
-    ) async throws -> YituoPollOutcome {
-        guard let url = URL(string: "\(origin)/api/app-auth/token") else {
-            throw YituoAuthError(code: "invalid_request", message: "易拓地址无效。")
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = YituoConfig.requestTimeout
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["device_code": deviceCode])
+    /// 使用刚登录成功的短期 access_token 领取用户的 gpt-codex 分组 GPT 令牌，并注销短期会话。
+    private static func redeemCodexGPTGrant(
+        accessToken: String,
+        user: YituoUserProfile,
+        origin: String,
+        expectedBaseURL: String,
+        send: @escaping SendRequest
+    ) async throws -> YituoGrant {
+        let cleanOrigin = origin.hasSuffix("/") ? String(origin.dropLast()) : origin
+        let authHeaders = [
+            "Authorization": "Bearer \(accessToken)",
+            "New-Api-User": String(user.id),
+            "Origin": cleanOrigin,
+        ]
 
-        let (data, response) = try await send(request)
-        let json = try parseJSON(data: data, response: response)
-
-        if (json["success"] as? Bool) == true {
-            guard let payload = json["data"] as? [String: Any],
-                  let apiKey = (payload["api_key"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  let rawBase = (payload["base_url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  let returnedAppID = (payload["app_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  let userObj = payload["user"] as? [String: Any],
-                  let uid = userObj["id"] as? Int,
-                  let username = (userObj["username"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !apiKey.isEmpty,
-                  !username.isEmpty
-            else {
-                throw YituoAuthError(code: "invalid_response", message: "授权结果字段不完整。")
+        func cleanupSession() async {
+            if let logoutReq = try? makeRequest(origin: origin, path: "/api/user/auth/logout", method: "POST", headers: authHeaders) {
+                _ = try? await send(logoutReq)
             }
+        }
+
+        do {
+            let codeReq = try makeRequest(origin: origin, path: "/api/codex/setup-code", method: "POST", headers: authHeaders)
+            let (codeData, codeResp) = try await perform(codeReq, send: send)
+            let codeJSON = try parseJSON(data: codeData, response: codeResp)
+            guard (codeJSON["success"] as? Bool) == true,
+                  let codePayload = codeJSON["data"] as? [String: Any],
+                  let code = (codePayload["code"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !code.isEmpty
+            else {
+                let msg = (codeJSON["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw YituoAuthError(code: "setup_failed", message: msg?.isEmpty == false ? msg! : "无法获取 GPT 令牌配置码。")
+            }
+
+            let setupReq = try makeRequest(origin: origin, path: "/api/codex/setup", method: "POST", body: ["code": code])
+            let (setupData, setupResp) = try await perform(setupReq, send: send)
+            let setupJSON = try parseJSON(data: setupData, response: setupResp)
+            guard (setupJSON["success"] as? Bool) == true,
+                  let setupPayload = setupJSON["data"] as? [String: Any],
+                  let apiKey = (setupPayload["api_key"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let rawBase = (setupPayload["base_url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !apiKey.isEmpty
+            else {
+                let msg = (setupJSON["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw YituoAuthError(code: "setup_failed", message: msg?.isEmpty == false ? msg! : "无法领取 gpt-codex 令牌。")
+            }
+
             let cleanBase = rawBase.hasSuffix("/") ? String(rawBase.dropLast()) : rawBase
             let cleanExpected = expectedBaseURL.hasSuffix("/") ? String(expectedBaseURL.dropLast()) : expectedBaseURL
-            guard cleanBase == cleanExpected, returnedAppID == appID else {
-                throw YituoAuthError(code: "invalid_response", message: "授权结果域名或应用标识校验失败。")
+            guard cleanBase == cleanExpected else {
+                throw YituoAuthError(code: "invalid_response", message: "返回的接口地址校验失败。")
             }
-            let displayName = ((userObj["display_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines))
-                .flatMap { $0.isEmpty ? nil : $0 } ?? username
-            let group = (payload["group"] as? String) ?? ""
-            return .granted(
-                YituoGrant(
-                    apiKey: apiKey,
-                    baseURL: cleanBase,
-                    group: group,
-                    appID: returnedAppID,
-                    user: YituoUserProfile(id: uid, username: username, displayName: displayName)
-                )
-            )
-        }
+            let rawModel = (setupPayload["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let chosenModel = (!rawModel.isEmpty && YituoModelCatalog.supportsVision(modelID: rawModel))
+                ? rawModel : YituoConfig.defaultModel
 
-        let errCode = (json["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "unknown"
-        if errCode == "authorization_pending" {
-            let next = max(YituoConfig.minPollInterval, (json["interval"] as? Int) ?? currentInterval)
-            return .pending(interval: next)
+            await cleanupSession()
+            return YituoGrant(
+                apiKey: apiKey,
+                baseURL: cleanBase,
+                group: YituoConfig.defaultGroup,
+                recommendedModel: chosenModel,
+                appID: YituoConfig.appID,
+                user: user
+            )
+        } catch {
+            await cleanupSession()
+            throw error
         }
-        if errCode == "slow_down" {
-            let fallback = min(30, currentInterval + 5)
-            let next = max(YituoConfig.minPollInterval, (json["interval"] as? Int) ?? fallback)
-            return .slowDown(interval: next)
-        }
-        throw YituoAuthError(
-            code: errCode,
-            message: terminalMessage(code: errCode, serverMessage: json["message"] as? String)
-        )
     }
 
-    /// 完整串行轮询器：先等待 interval 秒、单循环串行、连续 3 次网络错误停止、支持 Task.cancel 与总截止时间。
-    public static func pollUntilGranted(
-        device: YituoDeviceStart,
-        appID: String = YituoConfig.appID,
+    private static func handleLoginJSON(
+        _ json: [String: Any],
+        origin: String,
+        expectedBaseURL: String,
+        send: @escaping SendRequest
+    ) async throws -> YituoLoginOutcome {
+        guard (json["success"] as? Bool) == true else {
+            let msg = (json["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw YituoAuthError(code: "login_failed", message: msg?.isEmpty == false ? msg! : "用户名或密码错误。")
+        }
+        guard let payload = json["data"] as? [String: Any] else {
+            throw YituoAuthError(code: "invalid_response", message: "登录响应缺少数据。")
+        }
+        if (payload["require_verification"] as? Bool) == true
+            || (payload["flow_token"] as? String != nil && payload["access_token"] == nil) {
+            guard let flowToken = (payload["flow_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !flowToken.isEmpty
+            else {
+                throw YituoAuthError(code: "invalid_response", message: "二步验证会话无效。")
+            }
+            let expires = payload["expires_at"] as? Int ?? 0
+            return .requiresTwoFA(YituoTwoFAChallenge(flowToken: flowToken, expiresAt: expires))
+        }
+
+        guard let accessToken = (payload["access_token"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let userObj = payload["user"] as? [String: Any],
+              let uid = userObj["id"] as? Int,
+              let username = (userObj["username"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !accessToken.isEmpty, !username.isEmpty
+        else {
+            throw YituoAuthError(code: "invalid_response", message: "登录结果缺少凭据或用户信息。")
+        }
+        let displayName = ((userObj["display_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines))
+            .flatMap { $0.isEmpty ? nil : $0 } ?? username
+        let profile = YituoUserProfile(id: uid, username: username, displayName: displayName)
+        let grant = try await redeemCodexGPTGrant(
+            accessToken: accessToken,
+            user: profile,
+            origin: origin,
+            expectedBaseURL: expectedBaseURL,
+            send: send
+        )
+        return .granted(grant)
+    }
+
+    /// 用户名密码直接登录并领取用户 gpt-codex 分组 GPT 令牌。
+    public static func login(
+        username: String,
+        password: String,
         origin: String = YituoConfig.origin,
         expectedBaseURL: String = YituoConfig.baseURL,
-        startedAt: Date = Date(),
-        now: @escaping @Sendable () -> Date = { Date() },
-        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { seconds in
-            try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
-        },
+        send: @escaping SendRequest = { try await YituoAuth.defaultSend($0) }
+    ) async throws -> YituoLoginOutcome {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty, !password.isEmpty else {
+            throw YituoAuthError(code: "invalid_params", message: "请输入用户名和密码。")
+        }
+        let req = try makeRequest(
+            origin: origin,
+            path: "/api/user/login",
+            method: "POST",
+            body: ["username": user, "password": password]
+        )
+        let (data, response) = try await perform(req, send: send)
+        let json = try parseJSON(data: data, response: response)
+        return try await handleLoginJSON(json, origin: origin, expectedBaseURL: expectedBaseURL, send: send)
+    }
+
+    /// 完成登录二步验证（TOTP / 备用码）并领取 gpt-codex 令牌。
+    public static func verifyTwoFA(
+        flowToken: String,
+        code: String,
+        origin: String = YituoConfig.origin,
+        expectedBaseURL: String = YituoConfig.baseURL,
         send: @escaping SendRequest = { try await YituoAuth.defaultSend($0) }
     ) async throws -> YituoGrant {
-        let deadline = startedAt.addingTimeInterval(TimeInterval(device.expiresIn))
-        var interval = max(YituoConfig.minPollInterval, device.interval)
-        var networkFailures = 0
-
-        while true {
-            try Task.checkCancellation()
-            let remaining = deadline.timeIntervalSince(now())
-            guard remaining > 0 else {
-                throw YituoAuthError(code: "expired_token", message: "授权已过期，请重新登录。")
-            }
-
-            try await sleep(min(TimeInterval(interval), remaining))
-            try Task.checkCancellation()
-
-            guard deadline.timeIntervalSince(now()) > 0 else {
-                throw YituoAuthError(code: "expired_token", message: "授权已过期，请重新登录。")
-            }
-
-            do {
-                let outcome = try await pollOnce(
-                    deviceCode: device.deviceCode,
-                    currentInterval: interval,
-                    appID: appID,
-                    origin: origin,
-                    expectedBaseURL: expectedBaseURL,
-                    send: send
-                )
-                networkFailures = 0
-                switch outcome {
-                case .granted(let grant):
-                    return grant
-                case .pending(let next):
-                    interval = next
-                case .slowDown(let next):
-                    interval = next
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch let err as YituoAuthError {
-                throw err
-            } catch {
-                networkFailures += 1
-                if networkFailures >= YituoConfig.maxConsecutiveNetworkFailures {
-                    throw YituoAuthError(code: "network_error", message: "连续多次连接易拓失败，请检查网络后重新登录。")
-                }
-            }
+        let trimmedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !flowToken.isEmpty, !trimmedCode.isEmpty else {
+            throw YituoAuthError(code: "invalid_params", message: "请输入验证码。")
         }
+        let req = try makeRequest(
+            origin: origin,
+            path: "/api/user/login/verify",
+            method: "POST",
+            body: ["flow_token": flowToken, "method": "2fa", "code": trimmedCode]
+        )
+        let (data, response) = try await perform(req, send: send)
+        let json = try parseJSON(data: data, response: response)
+        let outcome = try await handleLoginJSON(json, origin: origin, expectedBaseURL: expectedBaseURL, send: send)
+        guard case .granted(let grant) = outcome else {
+            throw YituoAuthError(code: "invalid_response", message: "验证码校验未完成。")
+        }
+        return grant
+    }
+
+    /// 注册易拓新账号并自动登录，直接领取 gpt-codex 分组 GPT 令牌。
+    public static func register(
+        username: String,
+        password: String,
+        sliderToken: String,
+        origin: String = YituoConfig.origin,
+        expectedBaseURL: String = YituoConfig.baseURL,
+        send: @escaping SendRequest = { try await YituoAuth.defaultSend($0) }
+    ) async throws -> YituoGrant {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty, !password.isEmpty else {
+            throw YituoAuthError(code: "invalid_params", message: "请输入用户名和密码。")
+        }
+        var headers: [String: String] = [:]
+        if !sliderToken.isEmpty {
+            headers["X-Slider-Token"] = sliderToken
+        }
+        let req = try makeRequest(
+            origin: origin,
+            path: "/api/user/register",
+            method: "POST",
+            body: ["username": user, "password": password],
+            headers: headers
+        )
+        let (data, response) = try await perform(req, send: send)
+        let json = try parseJSON(data: data, response: response)
+        guard (json["success"] as? Bool) == true else {
+            let msg = (json["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw YituoAuthError(code: "register_failed", message: msg?.isEmpty == false ? msg! : "注册失败，请检查账号信息。")
+        }
+        let outcome = try await login(
+            username: user,
+            password: password,
+            origin: origin,
+            expectedBaseURL: expectedBaseURL,
+            send: send
+        )
+        guard case .granted(let grant) = outcome else {
+            throw YituoAuthError(code: "invalid_response", message: "注册成功，请返回登录。")
+        }
+        return grant
     }
 }
 
-/// 易拓 /v1/models 模型目录获取与看屏视觉模型筛选。
+/// 易拓 /v1/models 模型目录获取与纯 GPT（gpt-codex）看屏视觉模型筛选（彻底禁止 Claude）。
 public enum YituoModelCatalog {
+    private static let forbiddenNeedles = [
+        "claude", "anthropic",
+    ]
+
     private static let nonVisionNeedles = [
         "gpt-image", "dall-e", "imagen", "flux", "midjourney", "mj_", "suno",
         "veo", "kling", "sora", "jimeng", "hailuo", "vidu",
         "whisper", "tts", "transcribe", "speech", "audio",
         "embedding", "embed", "bge-", "rerank", "moderation",
-        "deepseek-reasoner", "deepseek-r1", "deepseek-v4-pro",
+        "codex-auto-review",
     ]
 
-    private static let visionNeedles = [
-        "claude", "gemini", "gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "gpt-6",
-        "chatgpt-4o", "codex", "qwen3-vl", "qwen2.5-vl", "qwen2.5vl", "qwen3.5",
-        "holo", "glm-4v", "glm-4.5v", "grok-4", "deepseek-flash", "vision", "omni", "llava",
+    private static let gptVisionPrefixes = [
+        "gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5", "gpt-6", "chatgpt-4o",
     ]
 
-    public static func supportsVision(modelID: String) -> Bool {
+    public static func supportsVision(modelID: String, ownedBy: String = "") -> Bool {
         let lower = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let owner = ownedBy.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return false }
+        if owner == "anthropic" || owner == "claude" { return false }
+        if forbiddenNeedles.contains(where: { lower.contains($0) }) { return false }
         if nonVisionNeedles.contains(where: { lower.contains($0) }) { return false }
-        return visionNeedles.contains(where: { lower.contains($0) })
+        let bare = lower.hasPrefix("openai/") ? String(lower.dropFirst("openai/".count)) : lower
+        return gptVisionPrefixes.contains(where: { bare.hasPrefix($0) })
     }
 
-    private static func rank(_ id: String) -> (Int, String) {
+    private static func rank(_ id: String, preferred: String) -> (Int, String) {
         let lower = id.lowercased()
-        if lower.contains("claude") && (lower.contains("haiku") || lower.contains("sonnet")) { return (0, lower) }
-        if lower.contains("gemini") && lower.contains("flash") { return (1, lower) }
-        if lower.contains("gpt-5") || lower.contains("gpt-4o") || lower.contains("gpt-4.1") { return (2, lower) }
-        if lower.contains("claude") || lower.contains("gemini") { return (3, lower) }
-        return (4, lower)
+        let pref = preferred.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !pref.isEmpty && lower == pref { return (0, lower) }
+        if lower == "gpt-6.1-sol" { return (1, lower) }
+        if lower == "gpt-6-sol" { return (2, lower) }
+        if lower.hasPrefix("gpt-6.") && (lower.contains("sol") || lower.contains("terra") || lower.contains("luna")) { return (3, lower) }
+        if lower.hasPrefix("gpt-6") { return (4, lower) }
+        if lower.hasPrefix("gpt-5.6-") { return (5, lower) }
+        if lower.hasPrefix("gpt-5") { return (6, lower) }
+        return (7, lower)
     }
 
-    /// 过滤并排序 /v1/models 中的可用看屏视觉模型。
-    public static func filterVisionModels(_ raw: [YituoModelOption]) -> [YituoModelOption] {
+    /// 过滤并排序 /v1/models 中的可用 gpt-codex GPT 看屏视觉模型（0 Claude）。
+    public static func filterVisionModels(
+        _ raw: [YituoModelOption],
+        preferred: String = YituoConfig.defaultModel
+    ) -> [YituoModelOption] {
         var seen = Set<String>()
         var out: [YituoModelOption] = []
         for item in raw {
             let id = item.id.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !id.isEmpty, !seen.contains(id), supportsVision(modelID: id) else { continue }
+            guard !id.isEmpty, !seen.contains(id), supportsVision(modelID: id, ownedBy: item.ownedBy) else { continue }
             seen.insert(id)
             out.append(YituoModelOption(id: id, ownedBy: item.ownedBy))
         }
-        return out.sorted { rank($0.id) < rank($1.id) }
+        return out.sorted { rank($0.id, preferred: preferred) < rank($1.id, preferred: preferred) }
     }
 
     /// 拉取易拓 /v1/models；HTTP 401 返回 .unauthorized 以便清理失效本地密钥。
     public static func fetchModels(
         apiKey: String,
+        preferred: String = YituoConfig.defaultModel,
         baseURL: String = YituoConfig.baseURL,
         send: @escaping YituoAuth.SendRequest = { try await YituoAuth.defaultSend($0) }
     ) async throws -> [YituoModelOption] {
@@ -540,6 +641,6 @@ public enum YituoModelCatalog {
             let owner = row["owned_by"] as? String ?? ""
             return YituoModelOption(id: id.trimmingCharacters(in: .whitespaces), ownedBy: owner)
         }
-        return filterVisionModels(parsed)
+        return filterVisionModels(parsed, preferred: preferred)
     }
 }

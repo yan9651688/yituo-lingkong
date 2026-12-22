@@ -58,7 +58,7 @@ public enum BrainLaunch {
         Provider(name: "Demo", vendor: "fake", keyAccount: nil,
                  defaultModel: "demo", keyHint: "A scripted model for a first look: no key, no network"),
         Provider(name: YituoConfig.providerName, vendor: "yituo", keyAccount: YituoConfig.keyAccount,
-                 defaultModel: "", keyHint: "https://www.yituohub.si"),
+                 defaultModel: YituoConfig.defaultModel, keyHint: "https://www.yituohub.si"),
     ]
 
     /// Every Keychain account the app can store (Settings > Models > API keys).

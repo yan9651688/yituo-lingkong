@@ -3,8 +3,7 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-// Decorative art for the onboarding sky band.
-// All of it is hidden from VoiceOver; every fact it shows is also in text.
+// 引导页顶部插画（全简体中文，对 VoiceOver 隐藏）。
 
 private let paper = Color(nsColor: NSColor(hex: 0xFFFFFF))
 private let paperInk = Color(nsColor: NSColor(hex: 0x15171C))
@@ -12,7 +11,6 @@ private let paperInk2 = Color(nsColor: NSColor(hex: 0x50555F))
 private let paperLine = Color(nsColor: NSColor(hex: 0xD5D8DE))
 private let orange = Color(nsColor: NSColor(hex: 0xC93C12))
 
-/// White chip on the sky, with an optional selected ring and check.
 private struct SkyChip: View {
     let text: String
     var icon: String?
@@ -32,7 +30,6 @@ private struct SkyChip: View {
     }
 }
 
-/// A small app window on the sky.
 private struct MiniWindow<Content: View>: View {
     var width: CGFloat
     var height: CGFloat
@@ -66,7 +63,6 @@ struct ShareArt: View {
         HStack(spacing: 22) {
             ZStack {
                 if privateApp != nil {
-                    // Every other window is blacked out before anything is sent.
                     RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.82))
                         .frame(width: 150, height: 96).offset(x: -46, y: -18)
                     RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.82))
@@ -79,7 +75,7 @@ struct ShareArt: View {
                     }
                     .padding(10)
                 }
-                Text(privateApp.map { "Only \($0)" } ?? "Your screen")
+                Text(privateApp.map { "仅「\($0)」" } ?? "你的屏幕")
                     .font(.system(size: 12, weight: .bold)).foregroundStyle(paperInk)
                     .padding(.horizontal, 9).frame(height: 22)
                     .background(Capsule().fill(paper)).overlay(Capsule().stroke(paperLine))
@@ -91,7 +87,7 @@ struct ShareArt: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 if recipients.isEmpty {
-                    SkyChip(text: "This Mac only", icon: "desktopcomputer", on: true)
+                    SkyChip(text: "仅限本机", icon: "desktopcomputer", on: true)
                 } else {
                     ForEach(recipients.prefix(3), id: \.self) { SkyChip(text: $0, icon: "building.2.fill") }
                 }
@@ -105,9 +101,9 @@ struct PermissionsArt: View {
     let granted: [Bool]
     var body: some View {
         HStack(spacing: 26) {
-            tile("hand.tap.fill", "Act", granted[0])
-            tile("rectangle.dashed.badge.record", "See", granted[1])
-            tile("mic.fill", "Hear", granted[2])
+            tile("hand.tap.fill", "操控", granted[0])
+            tile("rectangle.dashed.badge.record", "看屏", granted[1])
+            tile("mic.fill", "听音", granted[2])
         }
         .environment(\.colorScheme, .light)
     }
@@ -131,20 +127,17 @@ struct PermissionsArt: View {
     }
 }
 
-/// The practice directory with the Drop doing the search (first try).
+/// 引导演示用的模拟通讯录卡片（中文）。
 struct PracticeStage: View {
     let phase: GuidePhase
 
-    // Stage coordinates (720 x 168): the card's search field and button
-    // (header 14 + 17, gap 10, field 28 high).
     static let card = CGRect(x: 150, y: 22, width: 380, height: 126)
     static let field = CGPoint(x: 150 + 16 + 150, y: 22 + 14 + 17 + 10 + 14)
-    /// Near the button's right edge, so the Drop does not hide its label.
     static let search = CGPoint(x: 150 + 16 + 230 + 8 + 66, y: 22 + 14 + 17 + 10 + 20)
     static let rest = CGPoint(x: 610, y: 116)
 
-    var query: String { phase.rawValue >= GuidePhase.typing.rawValue ? "Jev" : "" }
-    var result: String { phase == .done ? "Results for Jev: Jev Lindqvist" : "No search yet" }
+    var query: String { phase.rawValue >= GuidePhase.typing.rawValue ? "林明" : "" }
+    var result: String { phase == .done ? "搜索结果：林明（产品经理）" : "暂无搜索记录" }
 
     var target: CGPoint {
         switch phase {
@@ -171,12 +164,12 @@ struct PracticeStage: View {
                     ForEach([0xFF5F57, 0xFEBC2E, 0x28C840] as [UInt32], id: \.self) {
                         Circle().fill(Color(nsColor: NSColor(hex: $0))).frame(width: 9, height: 9)
                     }
-                    Text("Practice: Directory").font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk).padding(.leading, 8)
+                    Text("练习：通讯录").font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk).padding(.leading, 8)
                 }
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(paperInk2)
-                        Text(query.isEmpty ? "Search people" : query).font(.system(size: 13))
+                        Text(query.isEmpty ? "搜索联系人" : query).font(.system(size: 13))
                             .foregroundStyle(query.isEmpty ? paperInk2 : paperInk)
                         Spacer()
                     }
@@ -184,7 +177,7 @@ struct PracticeStage: View {
                     .background(RoundedRectangle(cornerRadius: 7).fill(paper))
                     .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .clickField || phase == .typing ? orange : paperLine,
                                                                       lineWidth: phase == .clickField || phase == .typing ? 2 : 1))
-                    Text("Search").font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk)
+                    Text("搜索").font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk)
                         .frame(width: 76, height: 28)
                         .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: NSColor(hex: 0xEEF0F3))))
                         .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .pressSearch ? orange : paperLine,
@@ -194,7 +187,7 @@ struct PracticeStage: View {
                     if phase == .done {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: NSColor(hex: 0x137A50)))
                     }
-                    Text(result).font(.system(size: 12, design: .monospaced)).foregroundStyle(paperInk2)
+                    Text(result).font(.system(size: 12)).foregroundStyle(paperInk2)
                 }
             }
             .padding(.horizontal, 16).padding(.top, 14)
@@ -204,7 +197,7 @@ struct PracticeStage: View {
             .offset(x: Self.card.minX, y: Self.card.minY)
 
             if phase == .asked {
-                Text("\u{201C}Search the directory for Jev\u{201D}")
+                Text("“在通讯录里搜索林明”")
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk)
                     .padding(.horizontal, 12).frame(height: 32)
                     .background(Capsule().fill(paper))
@@ -212,7 +205,6 @@ struct PracticeStage: View {
                     .fixedSize()
                     .offset(x: 470, y: 64)
             }
-            // The Drop's tip sits on the target.
             BuddyView(state: buddy).scaleEffect(1.4)
                 .frame(width: 28, height: 28)
                 .offset(x: target.x - 4, y: target.y - 4)

@@ -1,3 +1,4 @@
+import AppKit
 import FreefallClient
 import FreefallCore
 import SwiftUI
@@ -5,14 +6,32 @@ import SwiftUI
 typealias P = Theme.Palette
 typealias T = Theme.Typography
 
-/// The Drop as a brand mark.
+/// 品牌图标标识：优先渲染应用打包后的蓝紫声波星芒 AppIcon，缺省时回退矢量形状。
 struct DropMark: View {
     var size: CGFloat = 16
+    private static let appIcon: NSImage? = {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let img = NSImage(contentsOf: url) {
+            return img
+        }
+        return nil
+    }()
+
     var body: some View {
-        DropShape().fill(Theme.Gradient.body(for: .idle))
-            .overlay(DropShape().stroke(.white.opacity(0.9), lineWidth: 1))
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        Group {
+            if let icon = Self.appIcon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+            } else {
+                DropShape().fill(Theme.Gradient.body(for: .idle))
+                    .overlay(DropShape().stroke(.white.opacity(0.9), lineWidth: 1))
+                    .frame(width: size, height: size)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -30,7 +49,7 @@ struct Keycap: View {
     }
 }
 
-/// Dry-run | Background | Drive | Guide, styled like the mock (white selected segment on a sunken track).
+/// 演练 | 后台 | 接管 | 引导 分段选择器（中文）。
 struct ModeSegments: View {
     @Binding var mode: InputMode
     var driveAllowed: Bool
@@ -53,7 +72,7 @@ struct ModeSegments: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(disabled ? "Turn on Allow Drive mode in Settings first" : m.note)
+                .help(disabled ? "请先在「设置 → 安全与隐私」开启接管键鼠模式" : m.note)
                 .accessibilityLabel(m.title)
                 .accessibilityAddTraits(mode == m ? .isSelected : [])
             }
@@ -65,25 +84,11 @@ struct ModeSegments: View {
 }
 
 extension InputMode {
-    var title: String {
-        switch self {
-        case .dryRun: return "Dry-run"
-        case .background: return "Background"
-        case .drive: return "Drive"
-        case .guide: return "Guide"
-        }
-    }
-    var note: String {
-        switch self {
-        case .dryRun: return "Shows what it would do. Nothing is clicked."
-        case .background: return "Acts in your apps while you keep working. Your pointer stays put."
-        case .drive: return "Uses your real mouse and keyboard. Move to take over."
-        case .guide: return "Explains, points and draws. You do the clicking; it never acts."
-        }
-    }
+    var title: String { YituoCopy.modeTitle(self) }
+    var note: String { YituoCopy.modeNote(self) }
 }
 
-/// 16 pt status glyph for a step or task.
+/// 16 pt 状态圆点图标。
 struct StepGlyph: View {
     let status: Step.Status
     var time: Double = 0
@@ -156,8 +161,6 @@ struct LinkButton: ButtonStyle {
     }
 }
 
-/// Switch tinted Canopy in every window state (the system switch greys out
-/// in inactive windows, which reads as "off").
 struct CanopySwitch: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack {
@@ -185,9 +188,4 @@ struct FormHeader: View {
     var body: some View { Text(text).font(T.caption).foregroundStyle(P.ink3) }
 }
 
-func formatDuration(_ s: Double) -> String {
-    if s < 10 { return String(format: "%.1f s", s) }
-    if s < 60 { return String(format: "%.0f s", s) }
-    if s < 3600 { return String(format: "%.0f min", s / 60) }
-    return String(format: "%.0f h", s / 3600)
-}
+func formatDuration(_ s: Double) -> String { YituoCopy.duration(s) }

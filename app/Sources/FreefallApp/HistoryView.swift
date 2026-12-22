@@ -1,8 +1,8 @@
 import FreefallClient
+import FreefallCore
 import SwiftUI
 
-/// History: tasks by day, each action with its six clocks
-/// (See, Send, Think, Act, App, Check). 780 x 520.
+/// 任务历史窗口（780 × 520，全简体中文）。
 struct HistoryView: View {
     @ObservedObject var state: AppState
     @ViewState var selection: String?
@@ -27,7 +27,7 @@ struct HistoryView: View {
         for t in filtered {
             if cal.isDateInToday(t.started) { today.append(t) } else if cal.isDateInYesterday(t.started) { yesterday.append(t) } else { earlier.append(t) }
         }
-        return [("Today", today), ("Yesterday", yesterday), ("Earlier", earlier)].filter { !$0.1.isEmpty }
+        return [("今天", today), ("昨天", yesterday), ("更早", earlier)].filter { !$0.1.isEmpty }
     }
 
     static func detailTask(from tasks: [TaskRecord], matching query: String, selection: String?) -> TaskRecord? {
@@ -44,13 +44,13 @@ struct HistoryView: View {
                     }
                 }
             }
-            .searchable(text: $query, placement: .sidebar, prompt: "Search tasks")
+            .searchable(text: $query, placement: .sidebar, prompt: "搜索任务")
             .navigationSplitViewColumnWidth(230)
         } detail: {
             if let t = Self.detailTask(from: state.tasks, matching: query, selection: selection) {
                 detail(t)
             } else {
-                Text(Self.searchTerm(query).isEmpty ? "No tasks yet" : "No tasks match your search").font(T.body).foregroundStyle(P.ink2)
+                Text(Self.searchTerm(query).isEmpty ? "暂无任务记录" : "未找到匹配任务").font(T.body).foregroundStyle(P.ink2)
             }
         }
         .tint(P.canopy)
@@ -68,7 +68,7 @@ struct HistoryView: View {
                 Text(t.started.formatted(date: .omitted, time: .shortened)).font(T.caption).foregroundStyle(P.ink3)
             }
             Spacer()
-            Text(formatDuration(t.duration)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
+            Text(YituoCopy.duration(t.duration)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
         }
         .frame(height: 34)
         .accessibilityElement(children: .combine)
@@ -96,11 +96,11 @@ struct HistoryView: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    Button("Replay in Dry-run") {
+                    Button("演练重放") {
                         state.mode = .dryRun
-                        state.ask(t.title, replay: true)  // never remembered: the title may be model text
+                        state.ask(t.title, replay: true)
                     }.buttonStyle(SecondaryButton())
-                    Button("Copy log") {
+                    Button("复制日志") {
                         let log = t.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(log, forType: .string)
@@ -115,89 +115,56 @@ struct HistoryView: View {
 
     func meta(_ t: TaskRecord, waited: Double) -> String {
         let cal = Calendar.current
-        let day = cal.isDateInToday(t.started) ? "Today" : cal.isDateInYesterday(t.started) ? "Yesterday"
-            : t.started.formatted(.dateTime.day().month(.abbreviated))
-        var s = "\(day) \(t.started.formatted(date: .omitted, time: .shortened)) · \(t.mode.capitalized) · \(t.steps.count) actions · \(String(format: "%.1f s", t.duration))"
-        if waited > 0 { s += String(format: ", %.1f s of it waiting for you", waited / 1000) }
+        let day = cal.isDateInToday(t.started) ? "今天" : cal.isDateInYesterday(t.started) ? "昨天"
+            : t.started.formatted(.dateTime.month().day())
+        let modeName = InputMode(rawValue: t.mode).map(YituoCopy.modeTitle) ?? t.mode
+        var s = "\(day) \(t.started.formatted(date: .omitted, time: .shortened)) · \(modeName) · \(t.steps.count) 步 · \(String(format: "%.1f 秒", t.duration))"
+        if waited > 0 { s += "（含确认等待 \(String(format: "%.1f 秒", waited / 1000))）" }
         return s
     }
 
-    static let clockNames = ["See", "Send", "Think", "Act", "App", "Check"]
-    static let clockColors: [Color] = [P.ink3, P.ink3.opacity(0.5), P.canopy, P.canopyHi.opacity(0.6), P.sky, P.sky.opacity(0.45)]
+    static let clocks: [(String, Color, KeyPath<Step, Double?>)] = [
+        ("截屏", Color(nsColor: NSColor(hex: 0x6B8CAE)), \.see),
+        ("传输", Color(nsColor: NSColor(hex: 0x8B7EC8)), \.send),
+        ("规划", P.canopy, \.think),
+        ("执行", Color(nsColor: NSColor(hex: 0xD97736)), \.act),
+        ("响应", Color(nsColor: NSColor(hex: 0x4EA37F)), \.app),
+        ("核验", Color(nsColor: NSColor(hex: 0x5B9BD5)), \.check),
+    ]
 
     var legend: some View {
         HStack(spacing: 12) {
-            ForEach(0..<6) { i in
+            ForEach(Self.clocks, id: \.0) { item in
                 HStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 2).fill(Self.clockColors[i]).frame(width: 8, height: 8)
-                    Text(Self.clockNames[i]).font(T.caption).foregroundStyle(P.ink2)
+                    Circle().fill(item.1).frame(width: 7, height: 7)
+                    Text(item.0).font(T.caption).foregroundStyle(P.ink3)
                 }
             }
-            HStack(spacing: 4) {
-                Hatch().frame(width: 8, height: 8).clipShape(RoundedRectangle(cornerRadius: 2))
-                Text("Waited for you").font(T.caption).foregroundStyle(P.ink2)
-            }
         }
-        .accessibilityHidden(true)
     }
 
-    func actionRow(_ n: Int, _ s: Step, scale: Double) -> some View {
-        let values = [s.see, s.send, s.think, s.act, s.app, s.check].map { $0 ?? 0 }
-        let width: Double = 230
-        return HStack(spacing: 10) {
-            Text("\(n)").font(T.mono).foregroundStyle(P.ink3).frame(width: 16, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(s.line).font(T.mono).foregroundStyle(P.ink).lineLimit(1)
-                Text(s.text).font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
+    func actionRow(_ index: Int, _ s: Step, scale: Double) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text("\(index)").font(T.mono).foregroundStyle(P.ink3).frame(width: 20, alignment: .trailing)
+                Text(s.text).font(T.body).foregroundStyle(P.ink)
+                Spacer()
+                Text(String(format: "%.2f 秒", s.totalMs / 1000)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
             }
-            .frame(width: 170, alignment: .leading)
-            Image(systemName: s.ok ? "checkmark" : "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(s.ok ? P.canopy : P.cutaway)
-            VStack(alignment: .leading, spacing: 2) {
+            GeometryReader { g in
                 HStack(spacing: 1) {
-                    ForEach(0..<6) { i in
-                        let w = max(0, values[i] / scale * width)
-                        if w > 0 {
-                            if i == 3, let waited = s.waitedMs, waited > 0 {
-                                let ww = min(w, waited / scale * width)
-                                HStack(spacing: 0) {
-                                    RoundedRectangle(cornerRadius: 2).fill(Self.clockColors[3]).frame(width: max(1, w - ww))
-                                    Hatch().frame(width: ww).clipShape(RoundedRectangle(cornerRadius: 2))
-                                }
-                            } else {
-                                RoundedRectangle(cornerRadius: 2).fill(Self.clockColors[i]).frame(width: max(1.5, w))
-                            }
+                    ForEach(Self.clocks, id: \.0) { item in
+                        if let v = s[keyPath: item.2], v > 0 {
+                            RoundedRectangle(cornerRadius: 2).fill(item.1)
+                                .frame(width: max(2, g.size.width * CGFloat(v / scale)))
                         }
                     }
-                }
-                .frame(width: width, height: 10, alignment: .leading)
-                if let waited = s.waitedMs, waited > 0 {
-                    Text(String(format: "waited %.1f s for you", waited / 1000)).font(.system(size: 9.5)).foregroundStyle(P.hold)
+                    Spacer(minLength: 0)
                 }
             }
-            .help(zip(Self.clockNames, values).map { "\($0) \(Int($1)) ms" }.joined(separator: "  "))
-            Spacer()
-            Text(String(format: "%.2f s", s.totalMs / 1000)).font(T.monoStrong.monospacedDigit()).foregroundStyle(P.ink)
-                .fixedSize().frame(width: 58, alignment: .trailing)
+            .frame(height: 5)
+            .padding(.leading, 28)
         }
-        .padding(.vertical, 9)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Action \(n), \(s.text), \(String(format: "%.1f", s.totalMs / 1000)) seconds: think \(Int(s.think ?? 0)) milliseconds, act \(Int(s.act ?? 0))")
-    }
-}
-
-/// Amber diagonal stripes for time spent waiting on a confirmation.
-struct Hatch: View {
-    var body: some View {
-        Canvas { ctx, size in
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(P.hold.opacity(0.25)))
-            var x: CGFloat = -size.height
-            while x < size.width {
-                var p = Path()
-                p.move(to: CGPoint(x: x, y: size.height))
-                p.addLine(to: CGPoint(x: x + size.height, y: 0))
-                ctx.stroke(p, with: .color(P.hold), lineWidth: 1.6)
-                x += 4
-            }
-        }
+        .padding(.vertical, 8)
     }
 }

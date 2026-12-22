@@ -30,6 +30,7 @@ enum SelfTest {
     static var result: [String: Any] = [:]
 
     static func run(outDir: String, timeout: TimeInterval = 90) {
+        KeychainStore.service = "ai.yituo.lingkong.selftest"
         let out = URL(fileURLWithPath: outDir, isDirectory: true)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         guard let store = UserDefaults(suiteName: suite) else { exit(2) }

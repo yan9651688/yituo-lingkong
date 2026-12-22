@@ -1,4 +1,4 @@
-"""易拓 AI（Yituo）独立扩展层：常量、EOF 挂载注册、模型目录筛选与协议判定。
+"""易拓 AI（Yituo）独立扩展层：常量、EOF 挂载注册、纯 GPT（gpt-codex）模型目录与协议判定。
 
 所有易拓专属逻辑集中在独立模块中，避免深度侵入上游高频热点文件。
 """
@@ -21,23 +21,27 @@ YITUO_KEY_ENV = "YITUO_API_KEY"
 YITUO_BUNDLE_ID = "ai.yituo.lingkong"
 YITUO_FEED_REPO = "yan9651688/yituo-lingkong"
 YITUO_DOWNLOAD_HOST = "www.yituohub.si"
+YITUO_GROUP = "gpt-codex"
+YITUO_DEFAULT_MODEL = "gpt-6.1-sol"
 
-# 不具备看屏（视觉输入）能力的模型前缀/关键词
+# 严禁使用的非 GPT / Claude 模型关键词
+_FORBIDDEN_MODEL_RE = re.compile(r"(?:^|[/:-])(?:claude|anthropic)(?:$|[-_.:0-9])", re.I)
+
+# 不适合桌面看屏操控的模型（生图、音频、向量、评审、纯推理等）
 _NON_VISION_RE = re.compile(
     r"(?:^|[/:-])(?:"
     r"gpt-image|dall-e|imagen|flux|midjourney|mj_|suno|veo|kling|sora|jimeng|hailuo|vidu|wan\d|"
     r"whisper|tts|audio|transcribe|speech|"
     r"text-embedding|embedding|embed|bge-|rerank|moderation|"
+    r"codex-auto-review|"
     r"deepseek-reasoner|deepseek-r1|deepseek-v4-pro"
     r")(?:$|[-_.:0-9])",
     re.I,
 )
 
-# 已知具备视觉输入能力的通用模型族
-_VISION_FAMILY_RE = re.compile(
-    r"(?:claude|gemini|gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-6|chatgpt-4o|o1|o3|o4|codex|"
-    r"qwen[\d.]*-?vl|qwen3\.5|holo-?3|glm-\d+(?:\.\d+)?v|grok-\d.*vision|grok-4|"
-    r"deepseek-flash|llama[\d.]*-?vision|pixtral|llava|minicpm-v|omni|vision)",
+# 仅允许 gpt-codex 分组下的 GPT 视觉模型
+_GPT_VISION_RE = re.compile(
+    r"^(?:openai/)?(?:gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|gpt-6|chatgpt-4o)",
     re.I,
 )
 
@@ -54,10 +58,19 @@ class YituoModelInfo:
 
     id: str
     owned_by: str
-    protocol: str  # "anthropic" | "gemini" | "openai-responses" | "openai-chat"
+    protocol: str  # "openai-responses" | "openai-chat"
     supports_vision: bool
     coordinate_space: str  # "pixels" | "norm1000"
     supported_endpoints: tuple[str, ...] = ()
+
+
+def is_forbidden_yituo_model(model_id: str, owned_by: str = "") -> bool:
+    """易拓·灵控仅使用 gpt-codex 分组下的 GPT 模型，彻底禁止 Claude / Anthropic。"""
+    lower = model_id.strip().lower()
+    owner = owned_by.strip().lower()
+    if owner in ("anthropic", "claude"):
+        return True
+    return bool(_FORBIDDEN_MODEL_RE.search(lower))
 
 
 def is_allowed_yituo_url(url: str) -> bool:
@@ -90,26 +103,19 @@ def infer_yituo_protocol(
     owned_by: str = "",
     supported_endpoints: tuple[str, ...] | list[str] = (),
 ) -> str:
-    """结合模型 ID、owned_by 与 supported_endpoint_types 推断最稳定的易拓原生协议。"""
+    """推断易拓 gpt-codex 渠道最优协议（GPT-5 / GPT-6 / Codex 统一走 /v1/responses）。"""
     lower = model_id.strip().lower()
     owner = owned_by.strip().lower()
     endpoints = {str(e).strip().lower() for e in supported_endpoints if e}
 
-    if "claude" in lower or owner in ("anthropic", "claude"):
-        if not endpoints or "anthropic" in endpoints:
-            return "anthropic"
-        return "openai-chat"
-
-    if "gemini" in lower or owner in ("google", "gemini"):
-        if not endpoints or "gemini" in endpoints:
-            return "gemini"
-        return "openai-chat"
+    if is_forbidden_yituo_model(lower, owner):
+        raise ValueError("易拓·灵控仅使用 GPT 模型（gpt-codex 分组），不支持 Claude 模型")
 
     if (
         "codex" in lower
         or owner == "codex"
         or "openai-response" in endpoints
-        or re.match(r"^(?:openai/)?gpt-5(?:$|[.-])", lower)
+        or re.match(r"^(?:openai/)?gpt-(?:5|6)(?:$|[.-])", lower)
     ):
         return "openai-responses"
 
@@ -117,7 +123,7 @@ def infer_yituo_protocol(
 
 
 def infer_coordinate_space(model_id: str) -> str:
-    """决定模型点击坐标系（pixels 或 norm1000）。"""
+    """决定模型点击坐标系（GPT 系列统一使用 pixels）。"""
     from .commands import NORM1000, model_space
 
     if _NORM1000_EXTRA_RE.search(model_id.strip()):
@@ -126,18 +132,21 @@ def infer_coordinate_space(model_id: str) -> str:
 
 
 def infer_yituo_model(raw: dict[str, Any]) -> YituoModelInfo | None:
-    """解析易拓 /v1/models 中的单条模型记录。"""
+    """解析易拓 /v1/models 中的单条模型记录，严格过滤非 GPT 与不可看屏模型。"""
     model_id = str(raw.get("id") or "").strip()
     if not model_id:
         return None
     owned_by = str(raw.get("owned_by") or "").strip()
+    if is_forbidden_yituo_model(model_id, owned_by):
+        return None
+
     raw_eps = raw.get("supported_endpoint_types")
     endpoints = tuple(str(e) for e in raw_eps if isinstance(e, str)) if isinstance(raw_eps, list) else ()
 
     if _NON_VISION_RE.search(model_id):
         supports_vision = False
     else:
-        supports_vision = bool(_VISION_FAMILY_RE.search(model_id))
+        supports_vision = bool(_GPT_VISION_RE.search(model_id))
 
     protocol = infer_yituo_protocol(model_id, owned_by, endpoints)
     return YituoModelInfo(
@@ -150,29 +159,37 @@ def infer_yituo_model(raw: dict[str, Any]) -> YituoModelInfo | None:
     )
 
 
-def _model_rank(item: YituoModelInfo) -> tuple[int, str]:
-    """将最适合看屏操控的低延迟高命中视觉模型排在前面。"""
+def _model_rank(item: YituoModelInfo, preferred_model: str = YITUO_DEFAULT_MODEL) -> tuple[int, str]:
+    """优先排列实测延迟低且看屏命中率高的 gpt-codex GPT 模型。"""
     lower = item.id.lower()
-    if "claude" in lower and ("haiku" in lower or "sonnet" in lower):
+    pref = preferred_model.strip().lower()
+    if pref and lower == pref:
         return (0, lower)
-    if "gemini" in lower and "flash" in lower:
+    if lower == "gpt-6.1-sol":
         return (1, lower)
-    if "gpt-5" in lower or "gpt-4o" in lower or "gpt-4.1" in lower:
+    if lower == "gpt-6-sol":
         return (2, lower)
-    if "claude" in lower or "gemini" in lower:
+    if lower.startswith("gpt-6.") and any(tag in lower for tag in ("sol", "terra", "luna")):
         return (3, lower)
-    return (4, lower)
+    if lower.startswith("gpt-6"):
+        return (4, lower)
+    if lower.startswith("gpt-5.6-"):
+        return (5, lower)
+    if lower.startswith("gpt-5"):
+        return (6, lower)
+    return (7, lower)
 
 
 def fetch_yituo_models(
     api_key: str,
     *,
     base_url: str = YITUO_BASE_URL,
+    preferred_model: str = YITUO_DEFAULT_MODEL,
     vision_only: bool = True,
     timeout: float = 15.0,
     transport: httpx.BaseTransport | None = None,
 ) -> list[YituoModelInfo]:
-    """调用易拓 GET /v1/models 获取当前密钥实际可用的模型列表。"""
+    """调用易拓 GET /v1/models 获取当前 gpt-codex 令牌下可用的 GPT 看屏模型列表。"""
     if not api_key or not api_key.strip():
         raise ValueError("缺少易拓 API 密钥")
     if not is_allowed_yituo_url(base_url):
@@ -193,7 +210,7 @@ def fetch_yituo_models(
             },
         )
     if resp.status_code == 401:
-        raise YituoAuthExpiredError("易拓密钥已失效或被吊销，请重新登录")
+        raise YituoAuthExpiredError("易拓登录已失效，请重新登录")
     if resp.status_code >= 400:
         raise RuntimeError(f"获取易拓模型列表失败（HTTP {resp.status_code}）")
     try:
@@ -218,23 +235,23 @@ def fetch_yituo_models(
         seen.add(info.id)
         models.append(info)
 
-    models.sort(key=_model_rank)
+    models.sort(key=lambda item: _model_rank(item, preferred_model=preferred_model))
     return models
 
 
 def make_yituo_stt(model: str, config: Any):
-    """构造走易拓额度的语音转文字后端（Gemini 多模态优先，或 OpenAI Audio 转写）。"""
-    from .audio.stt import GeminiTranscription, OpenAITranscription
+    """gpt-codex 分组不含云端 Whisper 模型，默认交由本机离线语音识别（Apple / 本地模型）接管。"""
+    from .audio.stt import OffSTT, OpenAITranscription
 
+    chosen = (model or "").strip().lower()
+    if chosen in ("", "auto", "off", "local"):
+        return OffSTT()
     api_key = config.api_key("yituo")
     base_url = config.base_url("yituo") or YITUO_BASE_URL
     if not is_allowed_yituo_url(base_url):
         raise ValueError("易拓语音接口地址校验失败")
     origin = normalize_yituo_origin(base_url)
     language = getattr(config, "stt_language", "")
-    chosen = (model or "whisper-1").strip()
-    if "gemini" in chosen.lower():
-        return GeminiTranscription(chosen, api_key, f"{origin}/v1beta", language)
     return OpenAITranscription(chosen, api_key, f"{origin}/v1", vendor="yituo", language=language)
 
 

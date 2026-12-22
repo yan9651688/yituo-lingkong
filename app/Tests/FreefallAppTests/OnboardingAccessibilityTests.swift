@@ -5,7 +5,7 @@ import SwiftUI
 import Testing
 @testable import FreefallApp
 
-// MARK: - Contrast (WCAG 2.1 AA)
+// MARK: - 对比度（WCAG 2.1 AA）
 
 @Test func onboardingTextMeetsAAContrastInLightAndDark() {
     #expect(abs(OB.contrast(0x000000, 0xFFFFFF) - 21) < 0.01)
@@ -18,45 +18,33 @@ import Testing
 }
 
 @Test func heroTextAndControlsStandOut() {
-    // The welcome's words sit on the sky; every stop of it passes AA.
     for stop in OB.skyLight { #expect(OB.contrast(OB.heroInkHex.light, stop) >= 4.5) }
     for stop in OB.skyDark { #expect(OB.contrast(OB.heroInkHex.dark, stop) >= 4.5) }
-    // Buttons and selected borders against the page: 3:1 for non-text (WCAG 1.4.11).
     #expect(OB.contrast(OB.actionHex.light, OB.surfaceHex.light) >= 3)
     #expect(OB.contrast(OB.actionHex.dark, OB.surfaceHex.dark) >= 3)
     #expect(OB.contrast(OB.okHex.light, OB.cardHex.light) >= 3)
     #expect(OB.contrast(OB.okHex.dark, OB.cardHex.dark) >= 3)
 }
 
-// MARK: - VoiceOver labels on every screen
-//
-// SwiftUI builds its AppKit accessibility tree only for a connected
-// accessibility client, so a test process sees an empty tree. Instead every
-// onboarding control sets its label and hint through `obControl` (and every
-// heading or status through `obLabel`), which records what it set while the
-// real view body runs. Each screen is rendered once and the record checked.
-
 @MainActor
 func onboardingState() -> AppState {
-    KeychainStore.service = "ai.freefall.onboarding-tests"  // never the real keys
-    let suite = "ai.freefall.app.onboarding-tests"
-    let store = UserDefaults(suiteName: suite)!  // never the real settings
+    KeychainStore.service = "ai.yituo.lingkong.onboarding-tests"
+    let suite = "ai.yituo.lingkong.app.onboarding-tests"
+    let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store)
     s.keyIsSaved = { _ in false }
-    s.chatgptSignIn = .chatgpt  // no `codex` process in tests
-    s.agentAccounts = [.codex: .signedIn, .claude: .missing, .antigravity: .missing]  // no CLI runs in tests
+    s.chatgptSignIn = .missing
+    s.agentAccounts = [:]
     s.speechModel = ""
-    s.provider = "OpenAI"
-    s.model = "gpt-6-luna"
+    s.provider = YituoConfig.providerName
+    s.model = YituoConfig.defaultModel
     s.captureMode = .screen
     s.voiceOn = true
     s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: false)))
     return s
 }
 
-/// Renders one screen and returns what it gave VoiceOver. Yields the main
-/// actor first, so tests in other suites waiting on the main queue keep running.
 @MainActor
 func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibilityLog.Entry] {
     try? await Task.sleep(nanoseconds: 2_000_000)
@@ -64,35 +52,32 @@ func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibility
     OBAccessibilityLog.entries = []
     OBAccessibilityLog.recording = true
     defer { OBAccessibilityLog.recording = false }
-    var install = SpeechInstall()  // no brain is asked in tests
+    var install = SpeechInstall()
     for m in LocalSpeechModel.all { install.status(line: "\(m.id) missing") }
     let r = ImageRenderer(content: OnboardingView(state: state, flow: .walked(to: step), previewGrants: [true, false, false],
                                                   speechPreview: install)
         .environment(\.onboardingStatic, true))
-    r.scale = 0.25  // only the view bodies matter here, not the pixels
+    r.scale = 0.25
     let image = r.cgImage
     #expect(image != nil, "\(step.name): did not render")
     return OBAccessibilityLog.entries
 }
 
-/// What each screen must give VoiceOver, controls and text.
+/// 易拓·灵控全简体中文 VoiceOver 门禁 + 禁止出现第三方供应商与 Freefall 字样。
 let expectedLabels: [OnboardingStep: [String]] = [
-    .agent: ["Step 1 of 3: Agent", "Pick your agent", "See it work first: try scroll down", "Signed in on this Mac", "Use ChatGPT", "Check again",
-             "Configure manually", "Just looking? Use the Demo model", "Skip", "Continue"],
-    .share: ["Step 1 of 3: Agent, what is sent", "What is sent, and to whom", "Freefall sends your screen",
-             "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
-    .permissions: ["Step 2 of 3: Permissions", "Let Freefall see, hear and act", "Accessibility: ", "Screen Recording: ",
-                   "Microphone: ", "Back", "Continue"],
-    .voice: ["Step 3 of 3: Voice", "Talk to it", "to talk, in any app", "Speech to text", "Download Parakeet v3",
-             "Cloud speech to text", "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI",
-             "Play a test reply", "Skip", "Continue"],
-    .practice: ["Practice, optional", "Try it safely", "Show me", "Practice: ", "on your screen", "Mode: Background",
-                "Mode: Guide", "Press Escape twice to stop everything", "asks first", "to open Freefall from any app",
-                "Open Freefall at login", "Remember my recent tasks", "Back", "Done"],
+    .agent: ["第 1 / 3 步：账号", "登录易拓账号", "跳过", "继续"],
+    .share: ["第 1 / 3 步：账号，数据说明", "数据与隐私说明", "易拓·灵控会将当前屏幕画面",
+             "共享范围: 全屏", "共享范围: 隐私模式（单应用）", "上一步", "我知道了"],
+    .permissions: ["第 2 / 3 步：权限", "开启系统权限", "辅助功能：", "屏幕录制：", "麦克风：", "上一步", "继续"],
+    .voice: ["第 3 / 3 步：语音", "语音控制", "语音识别", "系统本机识别：使用中", "同时语音朗读回复", "试听本机语音", "跳过", "继续"],
+    .practice: ["三步已完成，快速上手（可选）", "快速体验", "播放演示", "默认模式: 后台执行", "默认模式: 仅引导标注",
+                "连按两次 Esc", "登录系统时自动启动", "记住最近任务与偏好", "上一步", "完成"],
 ]
 
+let forbiddenUIWords = ["Freefall", "OpenRouter", "Anthropic", "Claude", "ChatGPT", "Ollama", "DeepSeek"]
+
 @MainActor
-@Test func everyOnboardingScreenGivesVoiceOverLabelsAndHints() async {
+@Test func everyOnboardingScreenIsChineseAndFreeOfThirdPartyProviders() async {
     let state = onboardingState()
     for step in OnboardingStep.allCases {
         let entries = await spoken(step, state)
@@ -103,6 +88,9 @@ let expectedLabels: [OnboardingStep: [String]] = [
         }
         for e in entries {
             #expect(!e.label.isEmpty, "\(step.name): an element with no label")
+            for bad in forbiddenUIWords {
+                #expect(!e.label.contains(bad), "\(step.name): found forbidden word \"\(bad)\" in \"\(e.label)\"")
+            }
             if e.control { #expect(!(e.hint ?? "").isEmpty, "\(step.name): \"\(e.label)\" has no hint") }
         }
     }
@@ -112,7 +100,7 @@ let expectedLabels: [OnboardingStep: [String]] = [
 @Test func skipIsNeverOfferedOnTheDisclosureOrPermissions() async {
     let state = onboardingState()
     for step in OnboardingStep.allCases {
-        let offersSkip = await spoken(step, state).contains { $0.control && $0.label == "Skip" }
+        let offersSkip = await spoken(step, state).contains { $0.control && $0.label == "跳过" }
         #expect(offersSkip == OnboardingFlow.walked(to: step).canSkip, "\(step.name)")
         if step == .share || step == .permissions { #expect(!offersSkip, "\(step.name) offers Skip") }
     }
@@ -123,24 +111,4 @@ let expectedLabels: [OnboardingStep: [String]] = [
     let state = onboardingState()
     let entries = await spoken(.share, state)
     #expect(entries.contains { $0.label == state.disclosureText })
-}
-
-@MainActor
-@Test func theAgentPageOffersSignedInAccountsBeforeManualSetup() async {
-    let state = onboardingState()
-    var labels = await spoken(.agent, state).map(\.label)
-    #expect(labels.contains("Use ChatGPT") && labels.contains("Configure manually"))
-    // Folded while an account is signed in and no key is saved: no key field yet.
-    #expect(!labels.contains("OpenAI API key"))
-    // Nothing signed in: the manual setup is open, with the checked key field.
-    state.agentAccounts = [.codex: .signedOut, .claude: .missing, .antigravity: .timedOut]
-    labels = await spoken(.agent, state).map(\.label)
-    #expect(!labels.contains("Use ChatGPT"))
-    #expect(labels.contains("No signed-in agent found on this Mac. Set one up below."))
-    #expect(labels.contains("OpenAI API key") && labels.contains("Check and save key"))
-    // A Claude sign-in leads to an Anthropic key, never to the Claude plan.
-    state.agentAccounts = [.codex: .missing, .claude: .signedIn, .antigravity: .missing]
-    labels = await spoken(.agent, state).map(\.label)
-    #expect(labels.contains("Add Anthropic key"))
-    #expect(!labels.contains { $0.hasPrefix("Use Claude") })
 }

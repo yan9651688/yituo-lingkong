@@ -48,7 +48,7 @@ private func firstRunState() -> (AppState, () -> [String]) {
     #expect(s.effectiveMode == .dryRun)
     #expect(s.pendingText.map(\.text) == ["scroll down"])
     #expect(s.firstLookState == .running)
-    #expect(s.provider == "OpenAI", "the user's choice is untouched")
+    #expect(s.provider == YituoConfig.providerName, "the user's choice is untouched")
 }
 
 @MainActor @Test func everyOtherConnectBeforeTheDisclosureStillWaitsForIt() {
@@ -95,7 +95,7 @@ private func firstRunState() -> (AppState, () -> [String]) {
     #expect(s.session == nil)
     #expect(s.forcedMode == nil)
     #expect(s.demo == .idle, "the practice page's own dry run is untouched")
-    #expect(s.brainProviderSpec == "openai:gpt-6-luna", "the next connect restarts the brain with the chosen model")
+    #expect(s.brainProviderSpec == "yituo:\(YituoConfig.defaultModel)", "the next connect restarts the brain with the chosen model")
     #expect(!s.brainAccounts.isEmpty)
 }
 
@@ -115,12 +115,8 @@ private func firstRunState() -> (AppState, () -> [String]) {
 @MainActor @Test func theAgentPageOffersItAndSaysNothingLeavesTheMac() async {
     let (s, _) = firstRunState()
     let entries = await spoken(.agent, s)
-    let look = entries.first { $0.control && $0.label == "See it work first: try scroll down" }
-    #expect(look?.hint?.contains("no model, no key and no permission") == true)
-    #expect(look?.hint?.contains("nothing leaves this Mac") == true)
-    s.autoStartBrain = false
-    let without = await spoken(.agent, s)
-    #expect(!without.contains { $0.label.hasPrefix("See it work first") }, "not offered when it cannot start its own brain")
+    #expect(entries.contains { $0.label.contains("登录易拓账号") })
+    #expect(!entries.contains { $0.label.contains("See it work first") || $0.label.contains("ChatGPT") })
 }
 
 /// Review of e425cd6c: after the first look the Demo brain kept running, so

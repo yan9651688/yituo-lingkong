@@ -2,12 +2,9 @@ import AppKit
 import FreefallCore
 import SwiftUI
 
-/// Shows a shortcut and records a new one: press Change, then the keys.
-/// Esc cancels. A shortcut macOS already uses is refused with the reason;
-/// a soft conflict (input source switching) is kept with a warning.
+/// 快捷键显示与录制控件（全简体中文）。
 struct ShortcutRecorder: View {
     var current: Shortcut?
-    /// The other Freefall shortcuts: a new one must differ from each.
     var others: [Shortcut?]
     var clearable: Bool
     var onSet: (Shortcut?) -> Void
@@ -19,17 +16,17 @@ struct ShortcutRecorder: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
             HStack(spacing: 6) {
-                Keycap(text: recording ? "Press keys" : current?.display ?? "None")
-                Button(recording ? "Cancel" : "Change") { recording ? stop() : start() }
+                Keycap(text: recording ? "请按下组合键" : current?.display ?? "未设置")
+                Button(recording ? "取消" : "更改") { recording ? stop() : start() }
                 if clearable, current != nil, !recording {
-                    Button("Remove") {
+                    Button("清除") {
                         problem = nil
                         onSet(nil)
                     }
                 }
             }
             if let p = problem ?? current.flatMap({ ShortcutRules.conflict($0, others: others.compactMap { $0 }) }) {
-                Text(p.message).font(T.caption).foregroundStyle(p.blocking ? P.cutaway : P.hold)
+                Text(YituoCopy.localize(p.message)).font(T.caption).foregroundStyle(p.blocking ? P.cutaway : P.hold)
                     .multilineTextAlignment(.trailing).frame(maxWidth: 280, alignment: .trailing)
             }
         }
@@ -49,7 +46,7 @@ struct ShortcutRecorder: View {
             problem = c
             if !(c?.blocking ?? false) { onSet(s) }
             stop()
-            return nil  // the recorded keys go nowhere else
+            return nil
         }
     }
 

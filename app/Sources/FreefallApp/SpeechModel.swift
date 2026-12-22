@@ -3,18 +3,14 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// The on-device speech models: asks the brain's `speech-model` command to
-/// check, download or remove them, one at a time, and follows its output.
-/// The states live in `SpeechInstall` (FreefallCore), which is tested.
-/// Used by Settings > Voice and by the Voice step of onboarding.
+/// 本机离线语音模型管理控制器（状态机在 FreefallCore.SpeechInstall）。
 final class SpeechModels: ObservableObject {
     @Published private(set) var flow = SpeechInstall()
     @Published var available = true
-    @Published var needsRuntime = false  // this brain has no local-stt extra: nothing to download into
-    @Published private(set) var removing: String?  // the model being removed
-    @Published private(set) var removalErrors: [String: String] = [:]  // why the last remove failed, by model
+    @Published var needsRuntime = false
+    @Published private(set) var removing: String?
+    @Published private(set) var removalErrors: [String: String] = [:]
     private var process: Process?
-    /// The brain's command line for `speech-model ...`; a fake tool in tests.
     var tool: ([String]) throws -> (executable: String, arguments: [String]) = {
         let c = try BrainProcess.tool($0)
         return (c.executable, c.arguments)
@@ -25,7 +21,6 @@ final class SpeechModels: ObservableObject {
     }
 
     func state(_ id: String) -> SpeechModelState { flow.state(id) }
-    /// The model being downloaded or removed.
     var working: String? { flow.working ?? removing }
 
     func refresh() {
@@ -37,7 +32,6 @@ final class SpeechModels: ObservableObject {
         } end: { _ in }
     }
 
-    /// Downloads one model (only when the user picked it); `done` gets it once ready.
     func install(_ id: String, then done: @escaping () -> Void) {
         guard process == nil, flow.begin(id) else { return }
         removalErrors[id] = nil
@@ -56,7 +50,6 @@ final class SpeechModels: ObservableObject {
         run(["remove", id]) { output.append($0) } end: { [weak self] ok in
             self?.removing = nil
             if let why = SpeechModelState.removalError(succeeded: ok, output: output) {
-                // Files may remain: show why, and re-read what is really on disk.
                 self?.removalErrors[id] = why
                 self?.refresh()
             } else {
@@ -72,8 +65,6 @@ final class SpeechModels: ObservableObject {
         flow.cancel()
     }
 
-    /// Runs the tool off the main thread; `line` and `end` come on it, and
-    /// not at all once cancelled.
     private func run(_ action: [String], line: @escaping (String) -> Void, end: @escaping (Bool) -> Void) {
         guard process == nil else { return }
         guard let cmd = try? tool(["speech-model"] + action) else {
@@ -113,32 +104,26 @@ final class SpeechModels: ObservableObject {
     }
 }
 
-/// Settings > Voice: who turns speech into text.
+/// 设置 → 语音：本机语音识别选择与可选离线模型管理（全简体中文）。
 struct SpeechRecognitionSection: View {
     @ObservedObject var state: AppState
     @StateObject private var models = SpeechModels()
 
     var body: some View {
-        Section(header: FormHeader("Speech recognition")) {
-            Picker("Understand speech with", selection: $state.speechModel) {
-                Text("Cloud").tag("")
+        Section(header: FormHeader("语音识别")) {
+            Picker("识别方式", selection: $state.speechModel) {
+                Text("系统本机识别（免下载）").tag("")
                 ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
-                    Text($0.name + " (on this Mac)").tag($0.id)
+                    Text($0.name + "（本机）").tag($0.id)
                 }
             }
-            Text(note).font(T.callout).foregroundStyle(P.ink2)
+            Text(YituoCopy.onDeviceSpeechHint).font(T.callout).foregroundStyle(P.ink2)
         }
         .onAppear { models.refresh() }
-        Section(header: FormHeader("Models on this Mac")) {
-            if models.available {
-                if models.needsRuntime {
-                    Text("On-device speech is not part of this brain. Freefall.dmg includes it; for a source install with Python 3.12 or 3.13, run in the Freefall folder: make app")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
+
+        if models.available && !models.needsRuntime {
+            Section(header: FormHeader("可选高精度本机语音模型")) {
                 ForEach(LocalSpeechModel.all) { row($0) }
-            } else {
-                Text("On-device speech needs Python 3.12 or 3.13. Install Python 3.13, delete the .venv folder in the Freefall folder, then run: make app")
-                    .font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }
@@ -152,30 +137,32 @@ struct SpeechRecognitionSection: View {
                 switch models.state(m.id) {
                 case .checking, .unavailable: ProgressView().controlSize(.small)
                 case .missing, .failed:
-                    Button("Download") { models.install(m.id) { state.speechModel = m.id } }
+                    Button("下载") { models.install(m.id) { state.speechModel = m.id } }
                         .disabled(models.working != nil || models.needsRuntime)
                 case .downloading(let p):
                     ProgressView(value: p).frame(width: 110)
-                    Text("\(Int(p * 100)) %").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
-                    Button("Cancel") { models.cancel() }
+                    Text("\(Int(p * 100))%").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
+                    Button("取消") { models.cancel() }
                 case .ready:
-                    if state.speechModel == m.id { Text("In use").font(T.caption).foregroundStyle(P.landed) }
-                    Button("Remove") {
+                    if state.speechModel == m.id {
+                        Text("使用中").font(T.caption).foregroundStyle(P.landed)
+                    } else {
+                        Button("使用") { state.speechModel = m.id }
+                    }
+                    Button("删除") {
                         if state.speechModel == m.id { state.speechModel = "" }
                         models.remove(m.id)
                     }
                     .disabled(models.working != nil)
                 }
             }
-            Text(m.note).font(T.callout).foregroundStyle(P.ink2)
-            if case .failed(let why) = models.state(m.id) { Text(why).font(T.callout).foregroundStyle(.red) }
-            if let why = models.removalErrors[m.id] { Text(why).font(T.callout).foregroundStyle(.red) }
+            Text(YituoCopy.speechModelNote(m.id)).font(T.callout).foregroundStyle(P.ink2)
+            if case .failed(let why) = models.state(m.id) {
+                Text(YituoCopy.localize(why)).font(T.callout).foregroundStyle(.red)
+            }
+            if let why = models.removalErrors[m.id] {
+                Text(YituoCopy.localize(why)).font(T.callout).foregroundStyle(.red)
+            }
         }
-    }
-
-    var note: String {
-        state.speechModel.isEmpty
-            ? "Your voice goes to a cloud service. Download a model below (from Hugging Face) to transcribe on this Mac instead, with no key."
-            : "Used for the talk keys. Your voice stays on this Mac; the text of what you say still goes to your model. Live mode stays off while a model here is in use, because it streams your voice to its model."
     }
 }

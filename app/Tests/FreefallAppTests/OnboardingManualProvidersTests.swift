@@ -2,27 +2,17 @@ import FreefallCore
 import Testing
 @testable import FreefallApp
 
-/// Regression (#759): onboarding's Configure manually list was its own
-/// hard-coded copy and left out DeepSeek, so a built-in key provider could not
-/// be set up there and its key and model fields never showed.
-
+/// 易拓·灵控已下线所有第三方模型供应商，引导页与设置页仅保留易拓 AI（gpt-codex）。
 @MainActor
-@Test func everyKeyProviderCanBeConfiguredManuallyInOnboarding() {
-    let offered = Set(OnboardingView.manualProviders.map(\.value))
-    for provider in BrainLaunch.providers where provider.keyAccount != nil {
-        #expect(offered.contains(provider.name), "\(provider.name) is missing from Configure manually")
-    }
+@Test func onboardingOnlyExposesYituoProvider() {
+    #expect(OnboardingView.manualProviders.count == 1)
+    #expect(OnboardingView.manualProviders.first?.value == YituoConfig.providerName)
+    #expect(OnboardingView.manualProviders.first?.title == "易拓 AI")
 }
 
 @MainActor
-@Test func configureManuallyOffersDeepSeek() {
-    #expect(OnboardingView.manualProviders.contains { $0.value == "DeepSeek" && $0.title == "DeepSeek" })
-}
-
-@MainActor
-@Test func everyManualChoiceIsAKnownProvider() {
-    let known = Set(BrainLaunch.providers.map(\.name))
-    for choice in OnboardingView.manualProviders {
-        #expect(known.contains(choice.value), "\(choice.value) is not in BrainLaunch.providers")
-    }
+@Test func settingsPanesAreSimplifiedAndLocalized() {
+    let titles = SettingsView.Pane.allCases.map(\.rawValue)
+    #expect(titles == ["账号与模型", "常规", "语音", "安全与隐私", "快捷键与关于"])
+    #expect(titles.allSatisfy { !$0.contains("Freefall") && !$0.contains("OpenAI") && !$0.contains("Claude") })
 }

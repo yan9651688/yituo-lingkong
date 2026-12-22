@@ -1,16 +1,14 @@
-"""易拓多协议模型适配器、模型目录过滤、坐标系与 STT 回归测试。"""
+"""易拓纯 GPT（gpt-codex 分组）模型适配器、禁 Claude 校验、坐标系与 STT 回归测试。"""
 
 from __future__ import annotations
 
 import httpx
 import pytest
 
-from freefall.audio.stt import GeminiTranscription, OpenAITranscription, make_stt
+from freefall.audio.stt import OffSTT, OpenAITranscription, make_stt
 from freefall.config import Config
 from freefall.providers import get_provider
-from freefall.providers.anthropic import AnthropicProvider
 from freefall.providers.base import Frame, Message, ProviderError
-from freefall.providers.gemini import GeminiProvider
 from freefall.providers.openai_compatible import OpenAICompatibleProvider
 from freefall.providers.yituo import YituoProvider, YituoResponsesProvider, build_yituo_responses_body
 from freefall.redact import redact
@@ -22,30 +20,26 @@ from freefall.yituo_ext import (
 )
 
 
-def test_yituo_provider_routes_to_native_delegates(monkeypatch):
+def test_yituo_provider_routes_gpt_and_blocks_claude(monkeypatch):
     monkeypatch.setenv("YITUO_API_KEY", "sk-yituo-secret-token-9999")
     cfg = Config()
 
-    p_claude = get_provider("yituo:claude-sonnet-4-5", cfg)
-    assert isinstance(p_claude, YituoProvider)
-    assert isinstance(p_claude._delegate, AnthropicProvider)
-    assert p_claude._delegate.base_url == "https://www.yituohub.si/v1"
-    assert p_claude.coordinate_space == "pixels"
+    p_gpt6 = get_provider("yituo:gpt-6.1-sol", cfg)
+    assert isinstance(p_gpt6, YituoProvider)
+    assert isinstance(p_gpt6._delegate, YituoResponsesProvider)
+    assert p_gpt6._delegate.base_url == "https://www.yituohub.si/v1"
+    assert p_gpt6.coordinate_space == "pixels"
 
-    p_gemini = get_provider("yituo:gemini-2.5-flash", cfg)
-    assert isinstance(p_gemini._delegate, GeminiProvider)
-    assert p_gemini._delegate.base_url == "https://www.yituohub.si/v1beta"
-    assert p_gemini.coordinate_space == "norm1000"
+    p_gpt5 = get_provider("yituo:gpt-5.6-luna", cfg)
+    assert isinstance(p_gpt5._delegate, YituoResponsesProvider)
+    assert p_gpt5.coordinate_space == "pixels"
 
-    p_codex = get_provider("yituo:gpt-5.2-codex", cfg)
-    assert isinstance(p_codex._delegate, YituoResponsesProvider)
-    assert p_codex._delegate.base_url == "https://www.yituohub.si/v1"
-    assert p_codex.coordinate_space == "pixels"
+    p_gpt4 = get_provider("yituo:gpt-4o", cfg)
+    assert isinstance(p_gpt4._delegate, OpenAICompatibleProvider)
+    assert p_gpt4._delegate.base_url == "https://www.yituohub.si/v1"
 
-    p_qwen = get_provider("yituo:qwen3-vl-72b", cfg)
-    assert isinstance(p_qwen._delegate, OpenAICompatibleProvider)
-    assert p_qwen._delegate.base_url == "https://www.yituohub.si/v1"
-    assert p_qwen.coordinate_space == "norm1000"
+    with pytest.raises(ProviderError, match="不支持 Claude"):
+        get_provider("yituo:claude-sonnet-4-5", cfg)
 
 
 def test_yituo_provider_refuses_foreign_base_url(monkeypatch):
@@ -53,13 +47,13 @@ def test_yituo_provider_refuses_foreign_base_url(monkeypatch):
     cfg = Config()
     cfg.base_urls["yituo"] = "https://evil.example/v1"
     with pytest.raises(ProviderError, match="yituohub.si"):
-        get_provider("yituo:claude-sonnet-4-5", cfg)
+        get_provider("yituo:gpt-6.1-sol", cfg)
 
 
 def test_yituo_responses_payload_honors_codex_constraints():
     frame = Frame(jpeg=b"\xff\xd8\xff\xd9", width=1280, height=720, t=0.0)
     body = build_yituo_responses_body(
-        "gpt-5.2-codex",
+        "gpt-6.1-sol",
         [Message("system", "Plan clicks."), Message("user", "Click Search")],
         [frame],
     )
@@ -71,7 +65,7 @@ def test_yituo_responses_payload_honors_codex_constraints():
     assert any(part.get("type") == "input_image" for part in body["input"][0]["content"])
 
 
-def test_fetch_yituo_models_filters_non_vision_and_handles_401():
+def test_fetch_yituo_models_only_allows_gpt_vision_and_blocks_claude():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url == httpx.URL(f"{YITUO_BASE_URL}/models")
         if request.headers.get("authorization") == "Bearer sk-expired":
@@ -80,13 +74,14 @@ def test_fetch_yituo_models_filters_non_vision_and_handles_401():
             200,
             json={
                 "data": [
-                    {"id": "gpt-image-1", "owned_by": "openai"},
+                    {"id": "gpt-image-2", "owned_by": "openai"},
+                    {"id": "codex-auto-review", "owned_by": "openai"},
                     {"id": "whisper-1", "owned_by": "openai"},
-                    {"id": "text-embedding-3-large", "owned_by": "openai"},
-                    {"id": "qwen3-vl-72b", "owned_by": "qwen"},
-                    {"id": "gpt-5.2-codex", "owned_by": "codex", "supported_endpoint_types": ["openai-response"]},
-                    {"id": "gemini-2.5-flash", "owned_by": "google", "supported_endpoint_types": ["gemini"]},
-                    {"id": "claude-haiku-4-5", "owned_by": "anthropic", "supported_endpoint_types": ["anthropic"]},
+                    {"id": "claude-sonnet-4-5", "owned_by": "anthropic"},
+                    {"id": "gemini-2.5-flash", "owned_by": "google"},
+                    {"id": "gpt-5.5", "owned_by": "openai"},
+                    {"id": "gpt-6-sol", "owned_by": "openai"},
+                    {"id": "gpt-6.1-sol", "owned_by": "openai"},
                 ]
             },
         )
@@ -94,21 +89,20 @@ def test_fetch_yituo_models_filters_non_vision_and_handles_401():
     transport = httpx.MockTransport(handler)
     models = fetch_yituo_models("sk-valid", transport=transport)
     ids = [m.id for m in models]
-    assert ids == ["claude-haiku-4-5", "gemini-2.5-flash", "gpt-5.2-codex", "qwen3-vl-72b"]
-    assert infer_yituo_protocol("claude-haiku-4-5", "anthropic", ("anthropic",)) == "anthropic"
-    assert infer_yituo_protocol("gpt-5.2-codex", "codex", ("openai-response",)) == "openai-responses"
+    assert ids == ["gpt-6.1-sol", "gpt-6-sol", "gpt-5.5"]
+    assert all("claude" not in m for m in ids)
+    assert infer_yituo_protocol("gpt-6.1-sol", "openai", ("openai",)) == "openai-responses"
 
     with pytest.raises(YituoAuthExpiredError):
         fetch_yituo_models("sk-expired", transport=transport)
 
 
-def test_yituo_stt_and_secret_redaction(monkeypatch):
+def test_yituo_stt_defaults_to_off_for_apple_fallback_and_secret_redaction(monkeypatch):
     monkeypatch.setenv("YITUO_API_KEY", "custom_yituo_secret_value_abc123")
     cfg = Config()
 
-    stt_gemini = make_stt("yituo:gemini-2.5-flash", cfg)
-    assert isinstance(stt_gemini, GeminiTranscription)
-    assert stt_gemini.base_url == "https://www.yituohub.si/v1beta"
+    stt_default = make_stt("yituo:auto", cfg)
+    assert isinstance(stt_default, OffSTT)
 
     stt_audio = make_stt("yituo:whisper-1", cfg)
     assert isinstance(stt_audio, OpenAITranscription)
